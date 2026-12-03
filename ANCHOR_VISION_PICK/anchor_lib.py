@@ -88,6 +88,23 @@ def lin_to(p):
     lin(np.asarray(p, float) - a)
 
 
+def lin_safe(d, tol=8.0, label="이동"):
+    """접근·보기용 직선 이동: 끝에서 목표와 tol 넘게 차이 나면 '닿음' → 20mm 들고 멈춤.
+    (12-03 14:43 보기 자세에서 20mm 내리다 37mm 못 내려감 = 닿음. 매니퓰레이터 지지대 보호)"""
+    a, _ = tip()
+    goal = a + np.asarray(d, float)
+    lin(d)
+    b, _ = tip()
+    err = float(np.linalg.norm(b - goal))
+    if err > tol:
+        try:
+            lin([0, 0, 20])
+        except Exception:
+            pass
+        raise RuntimeError("%s 중 닿음/막힘 (목표와 %.1fmm) — 20mm 들고 멈춤" % (label, err))
+    return b
+
+
 def anchor_profile():
     """앵커용 손가락 닫힘(영점) 사용 — 볼트용이면 끝까지 안 닫힘."""
     st = status()
@@ -132,7 +149,8 @@ def ik_pose(p_mm, az, pitch, seeds=()):
         R[:, 2] *= sgn
         for s in list(seeds) + [SEED_LOW]:
             q, ep, eo = wxai_kin.ik(np.asarray(p_mm) / 1000, R, s, seeds=[SEED_LOW])
-            ok = ep < 0.5 and eo < 0.3 and wxai_kin.reachable(q)
+            # J1(어깨)이 거의 0° 면 특이점 근처 — 직선 이동이 처지거나 거절됨 (12-03 14:43, J1 0.1°)
+            ok = ep < 0.5 and eo < 0.3 and wxai_kin.reachable(q) and q[1] > math.radians(15)
             cost = float(np.abs(np.asarray(q) - np.asarray(s)).sum()) + (0 if ok else 1e6)
             if best is None or cost < best[0]:
                 best = (cost, [float(v) for v in q], ep, eo, ok)

@@ -1,45 +1,58 @@
-# 009 앵커 C 자동 잡기 — 티칭 없이, ① 접근 ② 넣기 ③ 벌리기 ④ 들기.
+# 009 앵커 C 자동 잡기 — 티칭 없이. 공정 서버(arm-plc-anchor) 1단계(g1a/g1b)에 맞춰 동작 두 개.
 #
-#   1단계 approach : 앵커 발견 → 집기 직전 자세까지
-#       find   위(탐색 자세)에서 컬러+깊이 → 바닥보다 5mm 높은 검은 덩어리 = 앵커, 대략 위치·방향
-#       look   앵커 앞으로 가서 낮게 정면 사진 → 앵커 윤곽 → 아래 가운데 콩팥 구멍 → 겨냥점·방향
-#              (좌우 = 사진 속 손끝 기준 보정, 깊이 = D405 실측, 높이 = 바닥 + entry_dz)
-#       go_pre 겨냥선(손가락 방향 30°, 각도 안 닿으면 33~40°) 위 25mm 앞으로 이동, 그리퍼 앵커용 닫힘
-#   ② insert : 그 자리에서 손가락 방향으로 3mm 씩, 겨냥선에서 벗어난 만큼 되돌림. 겨냥점 지나 15mm 면 멈춤.
-#              막히면 1mm 물러나 다시(2번), 바닥 닿으면 정지.
-#              앞면 지날 때 한 걸음이 1.5mm 도 못 가면 '부딪힘' → 바로 멈춤
-#              못 넣으면(부딪힘·막힘·8mm 보다 얕음) 시작점으로 물러나 겨냥점 2mm 낮춰 다시(최대 2번), 끝까지 안 되면 뺌
-#   ③ open   : 완전 벌림 → q6<0.025(83N 걸림)면 잡힘 (들지 않음)
-#   ④ lift   : 40mm 들기 → 걸려 있으면 들고 있음
-#   all = ①~④,  release = 내려놓고 빼기
+#   ① approach (= 홈 → G1x)
+#       find      위(탐색 자세)에서 컬러+깊이 → 바닥(높이 분포 최빈값)보다 5mm 높은 검은 덩어리 = 앵커, 대략 위치·방향
+#       look      사용자가 알려준 자세 기준 가까이 보기: 콩팥 앞 17.5mm, 37.4° (안 닿으면 25mm·40° 등)
+#                 → 앵커 윤곽 → 아래 가운데 콩팥 → 겨냥점(좌우 = 손끝 기준 보정, 깊이 = D405, 높이 = 바닥 + 6.5mm)·방향
+#       go_pre    겨냥선 위 25mm 앞(G1x)으로. 각도 38° 고정(매번 같은 자세로 집기), 안 닿으면 '범위 밖'
+#   ② insert   (= G1x → G1x_END → 잡기)
+#       thrust    손가락 방향으로 3mm 씩, 겨냥선에서 벗어난 만큼 되돌림, 겨냥점 지나 11mm(G1x_END) 면 멈춤.
+#                 앞면에 부딪히면(한 걸음 1.0mm 미만 등) 물러나 2mm 낮춰 다시(최대 2번), 끝까지 안 되면 벌리지 않고 뺌
+#       open      그리퍼 끝까지 벌림 → q6<0.025(구멍 양끝에 걸려 83N)면 잡힘. 여기서 끝.
+#   (그 뒤 G1x_END → G1x → G3 는 로봇 서버 기존 순서. 시험용: retract, lift, release)
 #
-# 실행: /home/samsong/wxai_venv/bin/python anchor_pick.py approach   (다음) ... insert [--run 폴더]
+# 실행: /home/samsong/wxai_venv/bin/python anchor_pick.py approach   →   ... insert [--run 폴더]   (all = 둘 다)
 # 결과: ~/anchor_auto_data/<시각>/ (사진·깊이·json, 단계마다 snap_*)
 import argparse, json, math, os, sys, time
 import numpy as np
 import cv2
 from anchor_lib import *  # noqa
 
+TIP_PX = (454, 274)                                # 사진 속 닫은 손끝 (12-03 look 28장 중앙값, u 447~456, v 268~281)
+
 CFG = {
     "work_x": (-65, 80), "work_y": (-440, -215),   # 통 바닥(베이스 mm)
     "dark_v": 70,                                  # 앵커(검정) 밝기 상한
     "min_h": 5.0,                                  # 바닥보다 이만큼 높아야 물체
     "pitch": 30.0,                                 # 넣는 각도 (손가락 아래로)
-    "view_back": 60.0,                             # 보기 자세: 구멍에서 손가락축 뒤로
+    "view_back": 60.0,                             # (안 씀) 보기 자세 뒤로 거리 → view_pose_for 가 60~110 에서 고름
+    "teach_front": 17.5,                           # 가까이 보기: 손끝을 콩팥 앞 17.5mm (사용자 자세 14:50)
+    "teach_tip_dz": 5.5,                           #   손끝 바닥 위 5.5mm
+    "teach_pitch": 37.4,                           #   손가락 아래로 37.4°
+    "view_floor_clear": 18.0,                      # 보기 때 손끝은 바닥 위 18mm 아래로 안 내림 (지지대 보호)
+    "view_top_below": 8.0,                         # 또 앵커 꼭대기보다 8mm 아래까지만
+    "view_v_max": 235.0,                           # 보기 자세에서 콩팥 예측 픽셀 높이 상한 (손끝 ≈ 280, 실제는 약 40px 더 위)
     "pre_s": 25.0, "pre_dz": 15.0,                 # 넣기 시작: 앞면 앞 25mm, 바닥 위 15mm
+    "aim_above_bottom": 4.5,                       # 겨냥 높이 = 잰 콩팥 아래 끝 + 4.5mm
+    "aim_max_dz": 11.0,                            #   단 바닥 위 6.5~11mm
     "entry_dz": 6.5,                               # 겨냥 높이: 바닥 위 6.5mm (9 는 132516·132834 에서 연달아 앞면에 부딪힘, 6.5 에서 들어감)
     "pre_back": 25.0,                              # 겨냥점에서 손가락 방향으로 25mm 앞에서 시작
-    "tip_stop_dz": 0.0,                            # 손끝이 바닥 높이면 멈춤 (안전)
-    "depth_along": 15.0,                           # 겨냥점 지나 손가락 방향으로 15mm 들어가면 멈춤
+    "tip_stop_dz": -1.5,                           # 손끝이 바닥보다 1.5mm 아래면 멈춤 (매트가 부드럽고 바닥 높이 오차 1~2mm)
+    "floor_ok_s": 2.0,                             # 바닥에 닿아 멈췄어도 앞면을 수평 2mm 이상 지났으면 들어간 것
+    "grasp_pitch": 38.0,                           # 넣는 각도 고정 (12-03 15:19 높인 바닥 성공 기준). 매번 같은 자세로 집기
+    "depth_along": 11.0,                           # 겨냥점 지나 손가락 방향으로 11mm (15:19 성공 11.3mm) = G1x_END
     "down_dz": 3.5,                                # 손가락축으로 내려가 바닥 위 이 높이에서 멈춤, 밀 때도 이 높이 유지
     "push_to_s": -26.0,                            # 수평으로 구멍 추정점 뒤 26mm 까지 (32 는 앵커를 밀어 버림) (12-02: 비전 깊이가 15mm 가깝게 봄)
     "step": 3.0, "jam": 0.5,                       # 밀기 한 번 3mm, 50% 못 가는 게 2번 연속이면 막힘
+    "smooth_from": 6.0,                            # 겨냥점 6mm 앞부터 끝까지는 한 번에 밂
+    "smooth_short": 4.0,                           # 그 한 번이 4mm 넘게 모자라면 막힘
     "hit_win": (-4.0, 8.0),                        # 겨냥점 기준 이 구간(손가락 방향 mm)에서
     "hit_adv": 1.0,                                # 한 걸음이 1.0mm 도 못 가면 부딪힘 (실제 부딪힘 0.7·0.9)
     "hit_avg2": 1.6,                               # 또는 최근 두 걸음 평균이 1.6mm 미만
     "retry_n": 2,                                  # 못 넣으면 겨냥점 낮춰 다시 (최대 2번)
     "retry_down": 2.0,                             # 다시 넣을 때 낮추는 양 mm
     "retry_min_dz": 3.0,                           # 겨냥 높이는 바닥 +3mm 아래로 안 내림
+    "min_depth_along": 8.0,                        # 또는 손가락 방향으로 겨냥점을 8mm 이상 지났으면 들어간 것
     "min_depth_s": -8.0,                           # 구멍점 뒤 8mm 보다 얕으면 벌리지 않음
     "grip_q6": 0.025,                              # 벌린 뒤 이보다 작으면 잡힘
 }
@@ -51,11 +64,16 @@ def detect_anchors(img, B):
     x, y, z = B[..., 0], B[..., 1], B[..., 2]
     fin = np.isfinite(z)
     inside = fin & (x > CFG["work_x"][0]) & (x < CFG["work_x"][1]) & (y > CFG["work_y"][0]) & (y < CFG["work_y"][1])
-    green = (hsv[..., 0] > 60) & (hsv[..., 0] < 100) & (hsv[..., 1] > 60)
-    fl = inside & green
+    # 바닥 = 작업 범위 안(검은 것 빼고)에서 가장 많은 높이 = 가장 넓은 평면. 색에 기대지 않음
+    # (현장 컨베이어·상자는 초록이 아님 — 143340)
+    black = (hsv[..., 2] < CFG["dark_v"] + 30) & (hsv[..., 1] < 90)          # 어둡고 색 없음 = 앵커 같은 것
+    fl = inside & ~black
     if fl.sum() < 2000:
-        raise RuntimeError("통 바닥(초록)이 안 보임")
-    floor = float(np.median(z[fl]))
+        raise RuntimeError("작업 범위 바닥이 안 보임")
+    zz = z[fl]
+    hist, edges = np.histogram(zz, bins=np.arange(np.percentile(zz, 1) - 2, np.percentile(zz, 99) + 2, 2.0))
+    pk = edges[int(np.argmax(hist))] + 1.0
+    floor = float(np.median(zz[np.abs(zz - pk) < 4]))
     cand = inside & (hsv[..., 2] < CFG["dark_v"]) & (z > floor + CFG["min_h"]) & (z < floor + 90)
     m = cv2.morphologyEx(cand.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
@@ -124,16 +142,81 @@ def step_find(run):
 
 
 # ── look ─────────────────────────────────────────────────────────────────
-def view_pose_for(k, az):
-    for pitch in (CFG["pitch"], 35.0, 40.0, 45.0):
-        R, x = R_of(az, pitch)
-        p_view = k - CFG["view_back"] * x
-        q_view, ep, eo, ok = ik_pose(p_view, az, pitch, seeds=[SEED_LOW])
-        q_above, ep2, eo2, ok2 = ik_pose(p_view + [0, 0, 50], az, pitch, seeds=[q_view])
-        if ok and ok2:
-            log("보기 각도 %.0f°" % pitch)
+def view_pose_for(k, az, intr=None):
+    """보기 자세: 각도 × 뒤로 거리 조합 중, 20mm 낮춘 자리에서 콩팥(k)이 사진 속 손끝(약 v=280)보다
+    충분히 위(예측 v ≤ view_v_max)에 찍히는 첫 자세. 높고 가까운 앵커는 손가락에 가려짐 — 143535."""
+    for pitch in (30.0, 35.0, 40.0, 45.0):
+        for back in (60.0, 75.0, 90.0, 110.0):
+            R, x = R_of(az, pitch)
+            p_view = k - back * x
+            q_low, _, _, ok0 = ik_pose(p_view - [0, 0, 20], az, pitch, seeds=[SEED_LOW])
+            q_view, _, _, ok1 = ik_pose(p_view, az, pitch, seeds=[q_low])
+            q_above, _, _, ok2 = ik_pose(p_view + [0, 0, 50], az, pitch, seeds=[q_view])
+            if not (ok0 and ok1 and ok2):
+                continue
+            v = None
+            if intr is not None:
+                v = float(project(k, intr, cam_T(q_low, X_raw()))[0][1])
+                if v > CFG["view_v_max"]:
+                    continue
+            log("보기 각도 %.0f° 뒤로 %.0fmm (콩팥 예측 v %s)" % (pitch, back, "-" if v is None else "%.0f" % v))
             return p_view, q_view, q_above, True
-    return p_view, q_view, q_above, False
+    return None, None, None, False
+
+
+def step_look_near(run, idx=0, dry=False):
+    """사용자가 알려준 자세(12-03 14:50) 기준 가까이 보기: 손끝을 콩팥 앞 teach_front mm, 겨냥 높이와 같게,
+    손가락 아래로 teach_pitch°. 멀리서 보는 단계 없이 여기서 콩팥·앞면 방향을 잰다."""
+    f = json.load(open(os.path.join(run, "find.json")))
+    a, floor = f["anchors"][idx], f["floor_z"]
+    az = a["approach_az"]
+    K0 = np.array(a["front"] + [floor + CFG["entry_dz"]])
+    hh = np.array([math.cos(math.radians(az)), math.sin(math.radians(az)), 0.0])
+    # 알려준 자세 그대로가 안 닿으면(팔꿈치 한계) 각도·거리만 조금씩 바꿔 봄 — 151644
+    # 더 숙일수록 손끝이 콩팥을 가리므로 더 떨어져서 봄 (40°·17.5mm 는 손끝이 구멍을 가림 — 151800)
+    cands = []
+    for pitch_n, front_n in ((CFG["teach_pitch"], CFG["teach_front"]), (CFG["teach_pitch"], 25.0),
+                             (40.0, 25.0), (43.0, 25.0), (45.0, 30.0)):
+        T = K0 - front_n * hh + [0, 0, CFG["teach_tip_dz"] - CFG["entry_dz"]]
+        q_t, _, _, ok1 = ik_pose(T, az, pitch_n, seeds=[SEED_LOW])
+        q_up, _, _, ok2 = ik_pose(T + [0, 0, 40], az, pitch_n, seeds=[q_t])
+        if ok1 and ok2:
+            cands.append((pitch_n, front_n, T, q_t, q_up))
+    if not cands:
+        raise RuntimeError("가까이 보기 자세에 팔이 안 닿음 (앵커가 로봇에 너무 가까움)")
+    log("가까이 보기 후보 %d개: %s" % (len(cands), ", ".join("%.1f°/%.0fmm" % c[:2] for c in cands)))
+    if dry:
+        return
+    ensure_connected()
+    if status()["joints"][6] > 0.01:
+        t_, _ = tip()
+        if t_[2] < floor + 30:
+            lin([0, 0, 30])
+    anchor_profile()
+    grip(False)
+    # 콩팥을 잘못 찾으면(가려짐·다른 구멍) 위로 빼고 다음 후보 자세로 다시 봄 — 154856 윗면 구멍을 콩팥으로 잡음
+    why = None
+    for n, (pitch_n, front_n, T, q_t, q_up) in enumerate(cands[:3]):
+        log("가까이 보기 %d: 각도 %.1f°, 콩팥 앞 %.1fmm → 손끝 %s" % (n + 1, pitch_n, front_n, T.round(1)))
+        move(q_up, "near_up")
+        move(q_t, "near")
+        p, _ = tip()
+        e = float(np.linalg.norm(p - T))
+        log("가까이 보기 도착 %s (목표와 %.1fmm)" % (p.round(1), e))
+        if e > 6.0:
+            move(q_up, "near_up_back")
+            why = "자세에서 %.1fmm 어긋남" % e
+            continue
+        time.sleep(0.5)
+        img, dep, intr = grab(os.path.join(run, "look.npz"))
+        q = status()["joints"]
+        res = analyze_look(run, img, dep, intr, q, floor, K0 + [0, 0, 10 - CFG["entry_dz"]], az)
+        why = look_problem(res, az, near=True)
+        if not why:
+            return res
+        log("가까이 보기 %d 이상: %s → 다음 자세" % (n + 1, why))
+        move(q_up, "near_up_back")
+    raise RuntimeError("가까이 보기 이상: " + str(why))
 
 
 def step_look(run, idx=0, dry=False):
@@ -141,27 +224,70 @@ def step_look(run, idx=0, dry=False):
     a, floor = f["anchors"][idx], f["floor_z"]
     k = np.array(a["front"] + [floor + 10])
     az = a["approach_az"]
-    p_view, q_view, q_above, ok = view_pose_for(k, az)
-    log("보기: 구멍 추정 %s 방위 %.1f → 손끝 %s IK %s" % (k.round(1), az, p_view.round(1), ok))
+    p_view, q_view, q_above, ok = view_pose_for(k, az, f.get("intr"))
     if not ok:
-        raise RuntimeError("보기 자세 IK 실패 (앵커가 너무 멀거나 방향이 안 맞음)")
+        raise RuntimeError("보기 자세 없음 (팔이 안 닿거나, 어느 자세에서도 콩팥이 손가락에 가려짐)")
+    log("보기: 구멍 추정 %s 방위 %.1f → 손끝 %s" % (k.round(1), az, p_view.round(1)))
     if dry:
         return
     ensure_connected()
     if status()["joints"][6] > 0.01:
-        a, _ = tip()
-        if a[2] < 0:
+        t_, _ = tip()
+        if t_[2] < 0:
             lin([0, 0, 30])
     anchor_profile()
     grip(False)
     move(q_above, "look_above")
-    lin_to(p_view)
-    lin([0, 0, -20])                                 # 구멍이 정면으로 보이게 낮춤
+    a_, _ = tip()
+    lin_safe(np.asarray(p_view) - a_, label="보기 자세로")
+    # 구멍이 정면으로 보이게 낮추되, 손끝은 앵커 꼭대기 + view_clear 위까지만 (지지대·손가락 보호)
+    down = min(20.0, max(0.0, p_view[2] - max(floor + CFG["view_floor_clear"], a["top_z"] - CFG["view_top_below"])))
+    if down > 0.5:
+        lin_safe([0, 0, -down], label="보기 낮추기")
+    log("보기 낮춤 %.1fmm (바닥 %.1f, 앵커 꼭대기 %.1f)" % (down, floor, a["top_z"]))
     time.sleep(0.5)
-    img, dep, intr = grab(os.path.join(run, "look.npz"))
-    q = status()["joints"]
-    res = analyze_look(run, img, dep, intr, q, floor, k, az)
-    return res
+    # 찍고 검사 → 이상하면(가려짐·크기·방향) 손가락 방향으로 35mm 물러나 다시 (최대 2번) — 143535·143930
+    for n_look in range(3):
+        img, dep, intr = grab(os.path.join(run, "look.npz"))
+        q = status()["joints"]
+        why = None
+        try:
+            res = analyze_look(run, img, dep, intr, q, floor, k, az)
+            why = look_problem(res, az)
+        except RuntimeError as e:
+            res, why = None, str(e)
+        if why is None:
+            return res
+        log("보기 %d번째 이상: %s" % (n_look + 1, why))
+        if n_look == 2:
+            break
+        xdir = np.asarray(wxai_kin.fk(q[:6])[1])[:, 0]
+        try:
+            lin_safe(-35.0 * xdir + [0, 0, 10], label="보기 물러나기")
+        except RuntimeError as e:
+            raise RuntimeError("보기 실패: %s / 물러나기 못 함: %s" % (why, e))
+        log("  손가락 방향으로 35mm 물러나고 10mm 올라가 다시 찍음")
+    raise RuntimeError("보기 실패: " + why)
+
+
+def look_problem(res, az, near=False):
+    """보기 결과가 믿을 만한지. 문제 없으면 None. 가까이 보기는 콩팥이 손끝 바로 위라 기준 완화."""
+    ut, vt = res["tip_px"]
+    uk, vk = res["kidney_px"]
+    if vk > vt - (8 if near else 25):
+        return "콩팥이 손끝보다 위에 안 찍힘 (콩팥 v %.0f, 손끝 v %.0f) — 손가락에 가려짐" % (vk, vt)
+    kh = res.get("kidney_h_above_floor")
+    # 콩팥은 바닥 가까이 열림. 아래 끝이 12mm 넘게 떠 있으면 다른 구멍(윗면)을 잡은 것 — 154856
+    if near and kh is not None and kh[0] > 12:
+        return "찾은 구멍이 바닥 위 %.1f~%.1fmm — 콩팥 아님(다른 구멍)" % tuple(kh)
+    sz = res.get("kidney_size_mm")
+    # 크기는 기록용 측정이라 가까이 보기에선 검사 안 함 (네모 구멍을 재서 6x9 로 나와 멀쩡한 걸 멈춤 — 153442)
+    if not near and (sz is None or not (12 <= sz[0] <= 35 and 8 <= sz[1] <= 25)):
+        return "콩팥 크기 이상 %s" % (None if sz is None else "%.0fx%.0fmm" % tuple(sz))
+    d = abs(((res["face_az"] - az) + 180) % 360 - 180)
+    if d > 25:
+        return "앞면 방향이 위에서 본 것과 %.0f° 다름" % d
+    return None
 
 
 def fit_line_ransac(xy, it=300, tol=1.5, rng=np.random.default_rng(0)):
@@ -190,11 +316,22 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
     T = cam_T(q, X_raw())
     B, C = cloud(dep, intr, T)
     x, y, z = B[..., 0], B[..., 1], B[..., 2]
-    fin = np.isfinite(z) & (C[..., 2] > 140)                  # 손가락(가까움) 제외
+    # 손가락 빼기: 사진 속 손끝(카메라에 고정, 지난 28장 중앙값 (454,274)) 아래 가운데 영역 + 가까운 점.
+    # 거리만으로 빼면 앵커가 가까울 때(125mm) 앵커까지 빠짐 — 145004
+    (ut0, vt0), dt0 = find_fingertip(dep, 0.15)
+    if abs(ut0 - TIP_PX[0]) > 15 or abs(vt0 - TIP_PX[1]) > 15:
+        ut0, vt0 = TIP_PX
+    vv_, uu_ = np.mgrid[0:z.shape[0], 0:z.shape[1]]
+    finger = (vv_ >= vt0 - 4) & (np.abs(uu_ - ut0) < 80) & (C[..., 2] < 170)
+    fin = np.isfinite(z) & ~finger & (C[..., 2] > 60)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     near = fin & (np.hypot(x - k[0], y - k[1]) < 120)
     # 1) 이 사진 안에서 바닥 평면 (초록 매트)
-    green = near & (hsv[..., 0] > 60) & (hsv[..., 0] < 100) & (hsv[..., 1] > 60) & (np.abs(z - floor) < 15)
+    # 바닥 평면 점 = 검지 않고 위에서 찾은 바닥 높이 ±15mm (초록 매트에 기대지 않음 — 143340)
+    black = (hsv[..., 2] < CFG["dark_v"] + 30) & (hsv[..., 1] < 90)
+    green = near & ~black & (np.abs(z - floor) < 15)
+    if green.sum() < 500:
+        raise RuntimeError("앞에서 본 사진에 바닥이 안 보임 (%d점)" % green.sum())
     G = np.c_[x[green], y[green], np.ones(green.sum())]
     keep = np.ones(len(G), bool)
     for _ in range(3):
@@ -211,19 +348,23 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
     n, lab, st, cen = cv2.connectedComponentsWithStats(anc)
     if n < 2:
         raise RuntimeError("앵커가 안 보임")
-    # 위에서 찾은 앵커 위치(k)에 가장 가까운 큰 덩어리
-    best = None
+    # 위에서 찾은 앵커 위치(k)에서 60mm 안의 조각을 모두 합침 — 가까이 보면 검고 반짝이는 면의 깊이가 군데군데 비어
+    # 앵커가 여러 조각으로 쪼개짐 (152942). 하나도 없으면 가장 가까운 덩어리.
+    keep, best = [], None
     for i in range(1, n):
-        if st[i, 4] < 300:
+        if st[i, 4] < 80:
             continue
         sel = (lab == i) & np.isfinite(x)
         dk = float(np.hypot(np.median(x[sel]) - k[0], np.median(y[sel]) - k[1]))
-        if best is None or dk < best[0]:
+        if dk < 60:
+            keep.append(i)
+        if st[i, 4] >= 300 and (best is None or dk < best[0]):
             best = (dk, i)
-    if best is None:
+    if not keep and best is None:
         raise RuntimeError("앵커가 안 보임")
-    ia = best[1]
-    A = (lab == ia).astype(np.uint8)
+    if not keep:
+        keep = [best[1]]
+    A = np.isin(lab, keep).astype(np.uint8)
     cs, _ = cv2.findContours(A, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     hull = cv2.convexHull(max(cs, key=cv2.contourArea))
     Hm = np.zeros_like(A)
@@ -306,7 +447,7 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
         log("콩팥 크기 실패:", e)
 
     # 5) 손끝 픽셀 기준 보정: 보이는 손끝 - FK 손끝 투영 = 오프셋 → 구멍 픽셀에서 빼고 실측 깊이로 3D
-    (ut, vt), dt = find_fingertip(dep, 0.15)
+    (ut, vt), dt = (ut0, vt0), dt0
     tip_fk = wxai_kin.fk(q[:6])[0] * 1000
     off = np.array([ut, vt]) - project(tip_fk, intr, T)[0]
     Kc, dist = handeye.intrinsics_K(intr)
@@ -321,10 +462,17 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
     hh_ = np.array([math.cos(a_), math.sin(a_)])
     ll_ = np.array([-hh_[1], hh_[0]])
     aim = (P[:2] @ ll_) * ll_ + (P0[:2] @ hh_) * hh_
+    # 겨냥 높이: 잰 구멍 아래 끝 + aim_above_bottom (바닥 위 entry_dz~aim_max_dz). 측정이 이상하면 entry_dz
+    # (고정 6.5 는 구멍 아래 끝 6.4 와 같아 턱에 걸림 — 153545)
+    aim_dz = CFG["entry_dz"]
+    if kid_h is not None and 0 <= kid_h[0] <= 12 and 8 <= kid_h[1] - kid_h[0] <= 25:
+        aim_dz = float(np.clip(kid_h[0] + CFG["aim_above_bottom"], CFG["entry_dz"], CFG["aim_max_dz"]))
+    log("겨냥 높이: 바닥 +%.1fmm (구멍 %s)" % (aim_dz, "측정 이상 → 기본값" if aim_dz == CFG["entry_dz"] and not (
+        kid_h is not None and 0 <= kid_h[0] <= 12) else "아래 끝 +%.1f" % CFG["aim_above_bottom"]))
     res = {"joints": q, "floor_z": floor, "floor_plane": coef, "kidney_px": [uk, vk], "kidney_px_size": [int(hw), int(hh)],
            "kidney_mm_size": [hw * mmpx, hh * mmpx], "rim_depth_mm": d_rim, "tip_px": [ut, vt], "tip_offset_px": off,
            "kidney_xyz": P, "kidney_xyz_nocorr": P0, "face_c": P[:2], "face_n": nrm, "face_az": az_face,
-           "insert_az": use_az, "kidney_size_mm": kid_size, "kidney_h_above_floor": kid_h, "aim_xy": aim, "coarse_k": k, "coarse_az": az, "anchor_bbox": [bx, by, bw, bh]}
+           "insert_az": use_az, "kidney_size_mm": kid_size, "kidney_h_above_floor": kid_h, "aim_xy": aim, "aim_dz": aim_dz, "coarse_k": k, "coarse_az": az, "anchor_bbox": [bx, by, bw, bh]}
     jdump(res, os.path.join(run, tag + ".json"))
     vis = img.copy()
     vis[A > 0] = (0.6 * vis[A > 0] + (0, 0, 100)).astype(np.uint8)
@@ -355,7 +503,7 @@ def plan_insert(look):
     aim = np.array(look.get("aim_xy") or look["kidney_xyz"][:2])
     h = np.r_[-nrm, 0.0]
     R, x = R_of(az, CFG["pitch"])
-    K = np.r_[aim, floor + CFG["entry_dz"]]
+    K = np.r_[aim, floor + look.get("aim_dz", CFG["entry_dz"])]
     pre = K - CFG["pre_back"] * x
     return pre, x, h, R
 
@@ -364,16 +512,18 @@ def plan_insert(look):
 def step_go_pre(run, dry=False):
     """look 결과로 겨냥선을 정하고 그 시작점(pre)으로 간다. 결과 approach.json (2단계가 읽음)."""
     look = json.load(open(os.path.join(run, "look.json")))
-    for pitch in (30.0, 33.0, 35.0, 38.0, 40.0):           # 가까운 앵커는 낮은 각도가 안 닿음(J2 한계)
-        CFG["pitch"] = pitch
-        pre, x, h, _ = plan_insert(look)
-        _, _, _, okp = ik_pose(pre, look["insert_az"], pitch)
-        _, _, _, oku = ik_pose(pre + [0, 0, 40], look["insert_az"], pitch)
-        if okp and oku:
-            break
+    # 집는 자세를 항상 같게: 각도 grasp_pitch 고정 (앵커마다 각도가 바뀌면 손가락에 잡힌 자세가 달라져 지그에 놓을 때 흔들림)
+    pitch = CFG["grasp_pitch"]
+    CFG["pitch"] = pitch
+    pre, x, h, _ = plan_insert(look)
+    K_ = pre + CFG["pre_back"] * x
+    oks = [ik_pose(pt, look["insert_az"], pitch)[3] for pt in
+           (pre, pre + [0, 0, 40], K_, K_ + CFG["depth_along"] * x)]
+    if not all(oks):
+        raise RuntimeError("범위 밖: %.0f° 로 넣는 길 전체에 팔이 안 닿음 (시작·위·겨냥·끝 %s) — 앵커를 로봇에서 더 멀리" % (pitch, oks))
     floor = look["floor_z"]
     aim = np.array(look.get("aim_xy") or look["kidney_xyz"][:2])
-    K = np.r_[aim, floor + CFG["entry_dz"]]
+    K = np.r_[aim, floor + look.get("aim_dz", CFG["entry_dz"])]
     q_pre, ep, eo, ok = ik_pose(pre, look["insert_az"], CFG["pitch"], seeds=[] if dry else [status()["joints"][:6]])
     q_up, _, _, ok2 = ik_pose(pre + [0, 0, 40], look["insert_az"], CFG["pitch"], seeds=[q_pre])
     log("접근: 각도 %.0f° 방위 %.1f° 겨냥점 %s 시작점 %s IK %s" % (CFG["pitch"], look["insert_az"], K.round(1), pre.round(1), ok and ok2))
@@ -391,7 +541,8 @@ def step_go_pre(run, dry=False):
     if a[2] < pre[2] + 30:                                     # 낮은 곳에 있으면 먼저 위로
         lin([0, 0, pre[2] + 40 - a[2]])
     move(q_up, "pre_up")
-    lin_to(pre)
+    a_, _ = tip()
+    lin_safe(np.asarray(pre) - a_, label="집기 직전 자세로")
     p, _ = tip()
     log("집기 직전 자세 도착 %s (목표와 %.1fmm)" % (p.round(1), np.linalg.norm(p - pre)))
     snap(run, "1_pre")
@@ -429,6 +580,21 @@ def step_thrust(run):
                 return "ok"
             if a[2] <= floor + CFG["tip_stop_dz"]:
                 return "floor"
+            if t_a >= -CFG["smooth_from"]:
+                # 앞면 smooth_from mm 앞부터 끝까지 한 번에 매끄럽게 (3mm 씩 끊으면 높이가 ±2~3mm 튀어 구멍 아래 턱에 걸림 — 153545)
+                goal = K + CFG["depth_along"] * x
+                cmd = float((goal - a) @ x)
+                lin(goal - a)
+                b, _ = tip()
+                adv = float((b - a) @ x)
+                dline = float(np.linalg.norm((b - K) - ((b - K) @ x) * x))
+                trace.append({"try": len(tries), "from": a, "to": b, "adv": adv, "s": s_of(b), "t": float((b - K) @ x),
+                              "off_line": dline, "smooth": cmd})
+                log("  매끄럽게 %.1fmm 명령 → %.1fmm 감, 겨냥점 지나 %.1f, 선에서 %.1fmm" % (cmd, adv, (b - K) @ x, dline))
+                if adv < cmd - CFG["smooth_short"]:
+                    log("  막힘 (%.1fmm 모자람)" % (cmd - adv))
+                    return "jam"
+                return "ok"
             goal = K + (t_a + st) * x
             dv = goal - a
             off = dv - (dv @ x) * x
@@ -464,21 +630,27 @@ def step_thrust(run):
     for n_try in range(CFG["retry_n"] + 1):
         r1 = one(K)
         p, _ = tip()
-        ok = r1 not in ("jam", "hit") and s_of(p) <= CFG["min_depth_s"]
+        t_end = float((p - K) @ x)                             # 손가락 방향으로 겨냥점 지난 거리
+        # 가파른 각도(38° 이상)는 손끝이 바닥에 먼저 닿아 수평 깊이가 얕게 나옴 → 손가락 방향 깊이로도 인정 (145004)
+        ok = r1 not in ("jam", "hit") and (s_of(p) <= CFG["min_depth_s"] or t_end >= CFG["min_depth_along"]
+                                            # 바닥에 닿아 멈춘 건 끝까지 들어간 것 — 앞면을 수평 2mm 이상 지났으면 됨 (153137)
+                                            or (r1 == "floor" and s_of(p) <= -CFG["floor_ok_s"]))
         tries.append({"K": K, "result": r1, "end_tip": p, "end_s": s_of(p), "ok": ok})
-        log("넣기 %d번째: %s, 겨냥 높이 바닥 +%.1f, 겨냥점 뒤 %.1fmm → %s" % (
-            n_try + 1, r1, K[2] - floor, -s_of(p), "됨" if ok else "못 넣음"))
+        log("넣기 %d번째: %s, 겨냥 높이 바닥 +%.1f, 겨냥점 뒤 수평 %.1fmm · 손가락 방향 %.1fmm → %s" % (
+            n_try + 1, r1, K[2] - floor, -s_of(p), t_end, "됨" if ok else "못 넣음"))
         if ok:
             break
-        K_next = K - [0, 0, CFG["retry_down"]]
-        if n_try == CFG["retry_n"] or K_next[2] < floor + CFG["retry_min_dz"]:
+        # 부딪힘·막힘이면 낮춰서, 바닥에 먼저 닿아 얕으면 오히려 올려서 다시 (낮추면 더 얕아짐 — 153137)
+        K_next = K + [0, 0, CFG["retry_down"]] if r1 == "floor" else K - [0, 0, CFG["retry_down"]]
+        if n_try == CFG["retry_n"] or not (floor + CFG["retry_min_dz"] <= K_next[2] <= floor + 12.0):
             break
         # 시작점으로 물러나서(손가락 방향 그대로) 겨냥점을 낮춘 선의 시작점으로
         a, _ = tip()
         lin(-(float((a - K) @ x) + CFG["pre_back"]) * x)
         K = K_next
         lin_to(K - CFG["pre_back"] * x)
-        log("  ↓ 겨냥점 %.1fmm 낮춰 다시 (바닥 +%.1f)" % (CFG["retry_down"], K[2] - floor))
+        log("  %s 겨냥점 %.1fmm %s 다시 (바닥 +%.1f)" % ("↑" if r1 == "floor" else "↓", CFG["retry_down"],
+                                                    "올려" if r1 == "floor" else "낮춰", K[2] - floor))
     snap(run, "2_inserted")
     p, q = tip()
     res = {"pre": pre, "result": tries[-1]["result"], "tries": tries, "end_tip": p, "end_s": s_of(p),
@@ -515,6 +687,18 @@ def step_open(run):
     return res
 
 
+def step_retract(run):
+    """G1x_END → G1x: 손가락 방향 그대로 시작점까지 빼고 위로 40mm (잡은 채로)."""
+    ap_ = json.load(open(os.path.join(run, "approach.json")))
+    pre, x = np.array(ap_["pre"]), np.array(ap_["x"])
+    a, _ = tip()
+    lin(pre - a)
+    lin([0, 0, 40])
+    st = status()
+    q6, f6 = float(st["joints"][6]), float((st.get("ext_efforts") or [0] * 7)[6])
+    log("빼기 끝 %s, q6 %.4f 힘 %.1fN → %s" % (tip()[0].round(1), q6, f6, "들고 있음" if q6 < CFG["grip_q6"] else "놓침"))
+
+
 def step_lift(run, lift=40.0):
     """④ 들기: 위로 lift mm → 그래도 걸려 있으면 들고 있음."""
     ensure_connected()
@@ -537,8 +721,24 @@ def step_lift(run, lift=40.0):
 
 
 def step_release(run, down=35.0):
-    if down:
-        lin([0, 0, -down])
+    """내려놓기: 넣은 끝 높이까지만 내림(② 가 들지 않고 끝나므로 이미 그 높이면 안 내림),
+    기록이 없으면 바닥 +3mm 아래로 안 내림. (15:38 이미 바닥인데 35mm 더 내려 눌렀음)"""
+    a, _ = tip()
+    ins, apj = os.path.join(run, "insert.json"), os.path.join(run, "approach.json")
+    if os.path.exists(ins):
+        # 손끝이 넣은 끝 자리(좌우)에 없으면 내리지 않음 — 15:45 홈으로 간 뒤 실행돼 홈에서 260mm 내려 박음
+        e = np.asarray(json.load(open(ins))["end_tip"], float)
+        off = float(np.linalg.norm(a[:2] - e[:2]))
+        if off > 15.0:
+            raise RuntimeError("내려놓기 중단: 손끝이 넣은 자리에서 %.0fmm 떨어져 있음 (홈으로 갔거나 손으로 옮김)" % off)
+    if os.path.exists(ins) and not json.load(open(ins)).get("shallow"):
+        end_z = float(json.load(open(ins))["end_tip"][2])
+        down = max(0.0, a[2] - end_z)
+    elif os.path.exists(apj):
+        down = max(0.0, min(down, a[2] - (float(json.load(open(apj))["floor_z"]) + 3.0)))
+    log("내려놓기: 지금 손끝 높이 %.1f → %.1fmm 내림" % (a[2], down))
+    if down > 0.5:
+        lin_safe([0, 0, -down], label="내려놓기 내리기")
     q6, f6 = grip(False)
     log("닫음(놓기) q6 %.4f" % q6)
     p = os.path.join(run, "look.json")
@@ -576,8 +776,8 @@ def step_calib():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="앵커 C 자동 잡기: ① approach ② insert ③ open ④ lift (all = ①~④)")
-    ap.add_argument("step", choices=["approach", "insert", "open", "lift", "all", "find", "look", "go_pre",
+    ap = argparse.ArgumentParser(description="앵커 C 자동 잡기: ① approach(접근=G1x) ② insert(밀고 그리퍼 열기=G1x_END·잡기). all = ①+②")
+    ap.add_argument("step", choices=["approach", "insert", "open", "retract", "lift", "all", "find", "look", "look_far", "go_pre",
                                      "release", "calib"])
     ap.add_argument("--run", default="")
     ap.add_argument("--idx", type=int, default=0)
@@ -594,16 +794,21 @@ def main():
     if a.step in ("approach", "all", "find"):
         step_find(run)
     if a.step in ("approach", "all", "look"):
+        step_look_near(run, a.idx, a.dry)          # 사용자 알려준 자세 기준 가까이 보기 (멀리 보기는 look_far)
+    if a.step == "look_far":
         step_look(run, a.idx, a.dry)
     if a.step in ("approach", "all", "go_pre"):
         step_go_pre(run, a.dry)
     if a.dry:
         return
-    if a.step in ("insert", "all"):
+    if a.step in ("insert", "all"):                # ② 밀고 그리퍼 열기 (= G1x → G1x_END → 잡기)
         step_thrust(run)
-    if a.step in ("open", "all"):
         step_open(run)
-    if a.step in ("lift", "all"):
+    if a.step == "open":
+        step_open(run)
+    if a.step == "retract":                        # 시험용: G1x_END → G1x → 위 (로봇 서버에선 기존 순서)
+        step_retract(run)
+    if a.step == "lift":
         step_lift(run)
     if a.step == "release":
         step_release(run, down=a.down)
