@@ -40,7 +40,7 @@ CFG = {
     "tip_stop_dz": -1.5,                           # 손끝이 바닥보다 1.5mm 아래면 멈춤 (매트가 부드럽고 바닥 높이 오차 1~2mm)
     "floor_ok_s": 2.0,                             # 바닥에 닿아 멈췄어도 앞면을 수평 2mm 이상 지났으면 들어간 것
     "grasp_pitch": 38.0,                           # 넣는 각도 고정 (12-03 15:19 높인 바닥 성공 기준). 매번 같은 자세로 집기
-    "depth_along": 11.0,                           # 겨냥점 지나 손가락 방향으로 11mm (15:19 성공 11.3mm) = G1x_END
+    "depth_along": 14.0,                           # 겨냥점 지나 손가락 방향으로 11mm (15:19 성공 11.3mm) = G1x_END  (16:47 11→14: 끝만 걸쳐 안 잡힘 164105·164519)
     "down_dz": 3.5,                                # 손가락축으로 내려가 바닥 위 이 높이에서 멈춤, 밀 때도 이 높이 유지
     "push_to_s": -26.0,                            # 수평으로 구멍 추정점 뒤 26mm 까지 (32 는 앵커를 밀어 버림) (12-02: 비전 깊이가 15mm 가깝게 봄)
     "step": 3.0, "jam": 0.5,                       # 밀기 한 번 3mm, 50% 못 가는 게 2번 연속이면 막힘
@@ -54,6 +54,10 @@ CFG = {
     "retry_min_dz": 3.0,                           # 겨냥 높이는 바닥 +3mm 아래로 안 내림
     "min_depth_along": 8.0,                        # 또는 손가락 방향으로 겨냥점을 8mm 이상 지났으면 들어간 것
     "min_depth_s": -8.0,                           # 구멍점 뒤 8mm 보다 얕으면 벌리지 않음
+    "kid": "model",                                # 콩팥 찾기: model(trossen RTMDet, 터널 :8765) / cv(OpenCV 규칙)
+    "kid_url": "http://127.0.0.1:8765/kidney",
+    "kid_min_score": 0.5,
+    "occl_aim_max": 7.0,                           # 콩팥 아래 끝이 손끝에 가렸을 때 겨냥 높이 상한 (바닥 위 mm)
     "grip_q6": 0.025,                              # 벌린 뒤 이보다 작으면 잡힘
 }
 
@@ -310,6 +314,21 @@ def fit_line_ransac(xy, it=300, tol=1.5, rng=np.random.default_rng(0)):
     return c, d, best
 
 
+def kid_model_detect(img):
+    """trossen 콩팥 모델 서버에 사진을 보내 검출 목록을 받는다 (점수 높은 순). 실패하면 None."""
+    import urllib.request
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    req = urllib.request.Request(CFG["kid_url"], data=buf.tobytes(), headers={"Content-Type": "image/jpeg"})
+    try:
+        t0 = time.time()
+        r = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())
+        log("콩팥 모델: %d개 (%.2f초) %s" % (len(r), time.time() - t0, [round(d["score"], 2) for d in r]))
+        return r
+    except Exception as e:
+        log("콩팥 모델 서버 실패 → OpenCV 규칙으로: %s" % e)
+        return None
+
+
 def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
     """낮게 내려 정면으로 본 사진에서 앵커와 콩팥 구멍을 찾는다.
     좌우: 같은 사진 속 손끝 픽셀 기준(12-02 성공 방식). 깊이: D405 실측. 방향: 구멍 둘레 앞면 점 직선맞춤."""
@@ -399,6 +418,22 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
             K_ = (l2 == jk)
             hx, hy, hw, hh = s2[jk, :4]
             uk, vk, src = float(c2[jk][0]), float(c2[jk][1]), "구멍"
+    model_cnt = None
+    if CFG["kid"] == "model":
+        dets = kid_model_detect(img)
+        if dets is not None:
+            # 앵커 윤곽(가로 ±20px) 안, 점수 기준 넘는 것 중 가장 높은 점수
+            ok_d = [d for d in dets if d["score"] >= CFG["kid_min_score"] and d.get("poly")
+                    and bx - 20 <= d["center"][0] <= bx + bw + 20 and by - 20 <= d["center"][1] <= by + bh + 20]
+            if ok_d:
+                d = ok_d[0]
+                model_cnt = np.array(d["poly"], np.int32).reshape(-1, 1, 2)
+                mk = np.zeros_like(A); cv2.fillPoly(mk, [model_cnt], 1)
+                K_ = mk > 0
+                hx, hy, hw, hh = cv2.boundingRect(model_cnt)
+                uk, vk, src = float(d["center"][0]), float(d["center"][1]), "모델 %.2f" % d["score"]
+            else:
+                log("콩팥 모델: 앵커 안에 점수 %.1f 넘는 검출 없음 → OpenCV 규칙" % CFG["kid_min_score"])
     log("콩팥 기준: %s (윤곽 가운데 u %.0f, 앞면 폭 %.0fpx)" % (src, u_mid, np.median(wids)))
     # 4) 구멍 둘레 앞면 점 → 깊이·방향
     rim = (A > 0) & (np.abs(np.arange(A.shape[0])[:, None] - vk) < hh) & \
@@ -424,12 +459,15 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
         reg = cv2.morphologyEx(reg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         if reg.sum() < 80:                                     # 초록이 거의 안 보이면 깊이 기준으로
             reg = cv2.morphologyEx((Hm & low & (1 - A)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-        nr, lr, sr, _ = cv2.connectedComponentsWithStats(reg)
-        _, _, _, cr = cv2.connectedComponentsWithStats(reg)
-        cand_r = [i for i in range(1, nr) if sr[i, 4] > 40]
-        j = max(cand_r, key=lambda i: sr[i, 4] / (1.0 + abs(cr[i][0] - uk) / 20.0))   # 크고 가운데 가까운 것
-        cs2, _ = cv2.findContours((lr == j).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        kid_cnt = max(cs2, key=cv2.contourArea)
+        if model_cnt is not None:                              # 모델 테두리를 그대로 씀
+            kid_cnt = model_cnt
+        else:
+            nr, lr, sr, _ = cv2.connectedComponentsWithStats(reg)
+            _, _, _, cr = cv2.connectedComponentsWithStats(reg)
+            cand_r = [i for i in range(1, nr) if sr[i, 4] > 40]
+            j = max(cand_r, key=lambda i: sr[i, 4] / (1.0 + abs(cr[i][0] - uk) / 20.0))   # 크고 가운데 가까운 것
+            cs2, _ = cv2.findContours((lr == j).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            kid_cnt = max(cs2, key=cv2.contourArea)
         Kc0, dist0 = handeye.intrinsics_K(intr)
         nn_c = cv2.undistortPoints(kid_cnt.reshape(-1, 1, 2).astype(np.float64), Kc0, dist0).reshape(-1, 2)
         rays = (T[:3, :3] @ np.c_[nn_c, np.ones(len(nn_c))].T).T          # 베이스 좌표 광선 방향
@@ -467,6 +505,11 @@ def analyze_look(run, img, dep, intr, q, floor, k, az, tag="look"):
     aim_dz = CFG["entry_dz"]
     if kid_h is not None and 0 <= kid_h[0] <= 12 and 8 <= kid_h[1] - kid_h[0] <= 25:
         aim_dz = float(np.clip(kid_h[0] + CFG["aim_above_bottom"], CFG["entry_dz"], CFG["aim_max_dz"]))
+    # 콩팥 아래 끝이 손끝에 가려 있으면(구멍 아래 끝 픽셀이 손끝 위 8px 안) 잰 아래 끝이 실제보다 높음
+    # → 겨냥을 너무 높게 잡아 안 걸림(164105: 8.9mm, 벌려도 8.6N) → 상한 occl_aim_max
+    if kid_cnt is not None and float(kid_cnt.reshape(-1, 2)[:, 1].max()) > vt - 8 and aim_dz > CFG["occl_aim_max"]:
+        log("콩팥 아래 끝이 손끝에 가림 → 겨냥 %.1f → %.1fmm" % (aim_dz, CFG["occl_aim_max"]))
+        aim_dz = CFG["occl_aim_max"]
     log("겨냥 높이: 바닥 +%.1fmm (구멍 %s)" % (aim_dz, "측정 이상 → 기본값" if aim_dz == CFG["entry_dz"] and not (
         kid_h is not None and 0 <= kid_h[0] <= 12) else "아래 끝 +%.1f" % CFG["aim_above_bottom"]))
     res = {"joints": q, "floor_z": floor, "floor_plane": coef, "kidney_px": [uk, vk], "kidney_px_size": [int(hw), int(hh)],
@@ -742,7 +785,12 @@ def step_release(run, down=35.0):
     q6, f6 = grip(False)
     log("닫음(놓기) q6 %.4f" % q6)
     p = os.path.join(run, "look.json")
-    if os.path.exists(p):
+    # 닫은 손가락으로 바로 빼면 구멍 아래 턱에 걸려 앵커를 9mm 끌고 나옴(171029→171645) → 먼저 3mm 들고 뺌
+    lin([0, 0, 3.0])
+    x_ = json.load(open(ins)).get("x") if os.path.exists(ins) else None
+    if x_ is not None:                                   # anchor_fixed 실행: 넣은 방향이 insert.json 에 있음
+        lin(-40 * np.array(x_))
+    elif os.path.exists(p):
         look = json.load(open(p))
         _, x, h, _ = plan_insert(look)
         lin(-40 * x)
@@ -780,10 +828,13 @@ def main():
     ap.add_argument("step", choices=["approach", "insert", "open", "retract", "lift", "all", "find", "look", "look_far", "go_pre",
                                      "release", "calib"])
     ap.add_argument("--run", default="")
+    ap.add_argument("--kid", choices=["model", "cv"], default=None, help="콩팥 찾기 방식 (기본 CFG)")
     ap.add_argument("--idx", type=int, default=0)
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--down", type=float, default=35.0, help="release 때 먼저 내리는 높이 mm")
     a = ap.parse_args()
+    if a.kid:
+        CFG["kid"] = a.kid
     if a.step == "calib":
         return step_calib()
     if a.step in ("approach", "all", "find"):

@@ -56,7 +56,14 @@ def wait_done():
 
 
 def move(q, label, tol_deg=3.0):
-    call("POST", "/move", {"joints": [float(v) for v in q], "label": label})
+    for i in range(10):                                    # 앞 동작이 아직 끝나지 않았으면 기다렸다 다시 (164433)
+        try:
+            call("POST", "/move", {"joints": [float(v) for v in q], "label": label})
+            break
+        except RuntimeError as e:
+            if "움직이는 중" not in str(e) or i == 9:
+                raise
+            time.sleep(0.5)
     s = wait_done()
     err = max(abs(a - b) for a, b in zip(s["joints"][:6], q))
     log("move %s err %.2f°" % (label, math.degrees(err)))
