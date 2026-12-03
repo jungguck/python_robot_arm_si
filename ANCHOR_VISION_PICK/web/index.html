@@ -460,16 +460,21 @@ function gripProfile(sel) {
   arm("grip_profile", {name});
 }
 let savedPosesKey = "";
-const POSE_GROUPS = [["anchor", "앵커"], ["spacer", "스페이서"]];
+// 칸 목록은 서버(record_app.POSE_GROUP_SLOTS)가 준다. 서버가 안 주면(옛 서버) 이 기본값.
+const POSE_GROUPS = [
+  ["anchor", "앵커", [["G1A", ""], ["G1A_END", ""], ["G1B", ""], ["G1B_END", ""], ["G2", ""], ["G3", ""], ["G4", ""], ["G5", ""]]],
+  ["spacer", "스페이서", [["G1", ""], ["G2", ""], ["G3", ""], ["G4", ""]]],
+];
 function renderSavedPoses(r) {
   const box = document.getElementById("savedPoses");
   const saved = (r && r.saved_poses) || {};
+  const groups = (r && r.pose_groups) || POSE_GROUPS;
   const on = !!(r && r.connected), busy = !!(r && r.busy);
-  const key = JSON.stringify([saved, on, busy]);
+  const key = JSON.stringify([saved, groups, on, busy]);
   if (key === savedPosesKey) return;
   savedPosesKey = key;
   box.innerHTML = "";
-  POSE_GROUPS.forEach(([g, gname]) => {
+  groups.forEach(([g, gname, slots]) => {
     const row = document.createElement("div");
     row.className = "armrow";
     const lab = document.createElement("label");
@@ -477,13 +482,14 @@ function renderSavedPoses(r) {
     lab.textContent = "📌 " + gname;
     lab.title = "💾 = 지금 자세를 그 칸에 저장 (Shift+클릭 = 지우기), G 버튼 = 저장한 자세로 이동 (그리퍼는 그대로). 팔마다 따로 저장";
     row.appendChild(lab);
-    for (let i = 1; i <= 4; i++) {
-      const slot = g + "/G" + i, p = saved[slot], nm = gname + " G" + i;
+    slots.forEach(([s, desc]) => {
+      const slot = g + "/" + s, p = saved[slot], nm = gname + " " + s;
+      const d = desc ? "\n" + desc : "";
       const go = document.createElement("button");
       go.className = "gbtn sm";
-      go.textContent = "G" + i + (p ? " ▶" : " –");
+      go.textContent = s + (p ? " ▶" : " –");
       go.disabled = !on || busy || !p;
-      go.title = p ? nm + " 로 이동 — 저장 " + p.saved + "\n" + p.joints.slice(0, 6).map(v => (v * 180 / Math.PI).toFixed(1) + "°").join(", ") : nm + " 비어 있음 — 💾 로 저장";
+      go.title = (p ? nm + " 로 이동 — 저장 " + p.saved + d + "\n" + p.joints.slice(0, 6).map(v => (v * 180 / Math.PI).toFixed(1) + "°").join(", ") : nm + " 비어 있음 — 💾 로 저장" + d);
       go.onclick = () => arm("goto", {slot});
       const sv = document.createElement("button");
       sv.className = "gbtn sm";
@@ -496,7 +502,7 @@ function renderSavedPoses(r) {
         arm("save", {slot});
       };
       row.appendChild(go); row.appendChild(sv);
-    }
+    });
     box.appendChild(row);
   });
 }

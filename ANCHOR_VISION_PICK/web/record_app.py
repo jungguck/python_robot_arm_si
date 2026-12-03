@@ -51,10 +51,27 @@ ARM_URL = os.environ.get("WXAI_ARM_URL", "http://127.0.0.1:8421")
 CALIB_URL = os.environ.get("WXAI_CALIB_URL", "http://127.0.0.1:8422")
 CALIB_SH = os.path.expanduser(os.environ.get("WXAI_CALIB_SH", "~/rebot_ws/ebp_rebot/bin_picking/tools/rebot_calib.sh"))
 ARM_ACTIONS = ("connect", "disconnect", "jog", "grip", "grip_profile", "linear", "pose", "halt", "jrec")
-# 저장 자세: 묶음(앵커·스페이서)마다 G1~G4. 지금 관절값을 칸에 저장 → 버튼으로 그 자세로 이동
-# (팔마다 따로: 트로센은 IP, reBot 은 이름). 칸 이름 예: "spacer/G1"
+# 저장 자세: 묶음(앵커·스페이서)마다 칸 목록. 지금 관절값을 칸에 저장 → 버튼으로 그 자세로 이동
+# (팔마다 따로: 트로센은 IP, reBot 은 이름). 칸 이름 예: "spacer/G1", "anchor/G1A_END"
 POSE_GROUPS = (("anchor", "앵커"), ("spacer", "스페이서"))
-POSE_SLOTS = tuple("%s/G%d" % (g, i) for g, _ in POSE_GROUPS for i in range(1, 5))
+# [2026-12-01] 앵커는 G1~G4 → 8칸. 로봇 동작 순서(로봇 서버가 이 칸 이름으로 움직임):
+#   서브인덱스: 홈 → G3 → G1A|G1B(PLC 가 컨베이어 지정) → G1x_END 까지 직선(밀어 넣기) → 놓기 → G1x 로 직선 복귀 → G3 → 홈
+#   메인인덱스: G4 → G2 까지 직선(내리기) → 잡기 → G5 → 홈
+#   컨베이어 A·B 는 밀어 넣는 길이가 달라 끝점을 칸으로 따로 찍는다(길이 숫자 대신 관절값).
+POSE_GROUP_SLOTS = {
+    "anchor": (("G1A", "서브인덱스 목적지 — 컨베이어 A 앞"),
+               ("G1A_END", "컨베이어 A 끝 — G1A 에서 직선으로 밀어 넣은 자리"),
+               ("G1B", "서브인덱스 목적지 — 컨베이어 B 앞"),
+               ("G1B_END", "컨베이어 B 끝 — G1B 에서 직선으로 밀어 넣은 자리"),
+               ("G2", "메인인덱스 목적지 — G4 에서 직선으로 내려옴"),
+               ("G3", "서브인덱스 경유"),
+               ("G4", "메인인덱스 경유 — G2 바로 위(맨 위)"),
+               ("G5", "G2 → 홈 경유 — G2 에서 잡은 뒤 홈 가기 전에 거침")),
+    "spacer": (("G1", ""), ("G2", ""), ("G3", ""), ("G4", "")),
+}
+POSE_SLOTS = tuple("%s/%s" % (g, s) for g, _ in POSE_GROUPS for s, _ in POSE_GROUP_SLOTS[g])
+# 옛 칸 이름 → 새 칸 이름. 저장 파일을 읽을 때 한 번 옮긴다(새 칸이 비어 있을 때만).
+POSE_RENAMES = {"anchor/G1": "anchor/G1A"}
 POSES_FILE = os.environ.get("WXAI_POSES_FILE") or os.path.join(ROOT_DIR, "saved_poses.json")
 _POSES_LOCK = threading.Lock()
 JOINT_LOG_PERIOD_S = 0.1
@@ -1177,6 +1194,7 @@ def arm_status() -> dict:
         st = arm_call("GET", "/status", timeout=1.0)
         st["available"] = True
         st["saved_poses"] = saved_poses(st)
+        st["pose_groups"] = [[g, name, [list(s) for s in POSE_GROUP_SLOTS[g]]] for g, name in POSE_GROUPS]
         return st
     except RuntimeError as e:
         return {"available": False, "connected": False, "error": str(e)}
@@ -1186,13 +1204,41 @@ def _pose_key(st: dict) -> str:
     return str(st.get("robot") or st.get("ip") or "arm")
 
 
+def _poses_write(d: dict) -> None:
+    tmp = POSES_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, POSES_FILE)
+
+
+def _poses_migrate(d: dict) -> bool:
+    """옛 칸 이름(POSE_RENAMES)을 새 이름으로 옮김. 새 칸에 이미 값이 있으면 옛 칸은 그대로 둔다(덮어쓰지 않음)."""
+    changed = False
+    for arm_poses in d.values():
+        if not isinstance(arm_poses, dict):
+            continue
+        for old, new in POSE_RENAMES.items():
+            if old in arm_poses and new not in arm_poses:
+                arm_poses[new] = arm_poses.pop(old)
+                changed = True
+    return changed
+
+
 def _poses_load() -> dict:
+    """저장 파일 읽기(_POSES_LOCK 안에서 부를 것). 옛 칸 이름이 있으면 옮겨서 다시 쓴다."""
     try:
         with open(POSES_FILE, encoding="utf-8") as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(d, dict):
+        return {}
+    if _poses_migrate(d):
+        try:
+            _poses_write(d)
+        except OSError:
+            pass   # 못 써도 읽은 값(옮긴 이름)은 그대로 쓴다
+    return d
 
 
 def saved_poses(st: dict) -> dict:
@@ -1219,19 +1265,13 @@ def pose_command(action: str, body: dict) -> dict:
             d = _poses_load()
             d.setdefault(key, {})[slot] = {"joints": [round(float(v), 5) for v in q[:7]],
                                            "saved": time.strftime("%Y-%m-%d %H:%M:%S")}
-            tmp = POSES_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, POSES_FILE)
+            _poses_write(d)
         return {"slot": slot, "joints": q[:7]}
     if action == "clear":
         with _POSES_LOCK:
             d = _poses_load()
             d.get(key, {}).pop(slot, None)
-            tmp = POSES_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, POSES_FILE)
+            _poses_write(d)
         return {"slot": slot, "cleared": True}
     # goto
     p = saved_poses(st).get(slot)
