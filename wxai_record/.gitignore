@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+saved_poses.json
+saved_poses.json.tmp
+data/web/
+*.mp4

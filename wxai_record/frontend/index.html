@@ -1,0 +1,753 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WXAI 녹화</title>
+<style>
+:root{--bg:#0c141c;--term:#16212b;--panel2:#16242e;--titlebar:#26333c;--border:#2f7e8a;--border-dim:#27424b;
+  --title:#3ec3d2;--text:#c5d2da;--dim:#6c7e89;--faint:#4b5d68;--white:#eef5f8;--green:#73c24a;--amber:#e0922f;
+  --red:#d8485e;--mono:'JetBrains Mono','Nanum Gothic Coding','Malgun Gothic',monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:radial-gradient(1200px 700px at 50% -10%,#16252f 0%,var(--bg) 60%);color:var(--text);font-family:var(--mono);
+  font-size:13.5px;line-height:1.4;height:100vh;overflow:hidden;display:flex;flex-direction:column;align-items:center;padding:10px}
+.term{width:min(1500px,100%);height:100%;background:var(--term);border:1px solid var(--border);border-radius:10px;
+  overflow:hidden;display:flex;flex-direction:column}
+.titlebar{flex:none;background:var(--titlebar);display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:13px;
+  border-bottom:1px solid #0c151b}
+.titlebar b{color:var(--title)}
+.titlebar .mock{display:none;margin-left:auto;color:var(--amber);font-weight:800}
+.titlebar .mock.on{display:inline}
+.body{flex:1;min-height:0;display:grid;grid-template-columns:1.9fr 1fr;gap:10px;padding:10px}
+.dockcol{border:1px solid var(--border);border-radius:9px;background:var(--panel2);padding:10px;display:flex;
+  flex-direction:column;gap:8px;min-width:0;min-height:0}
+.dock-h{flex:none;display:flex;align-items:center;gap:8px;font-weight:800;color:var(--white);font-size:13.5px;white-space:nowrap}
+.dock-h .dstat{margin-left:auto;font-size:10.5px;font-weight:700;color:var(--dim)}
+.reccam{position:relative;flex:1;min-height:0;background:#0b141b;border:1px solid var(--border-dim);border-radius:6px;overflow:hidden}
+.reccam img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
+.cellempty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--faint);
+  font-size:13px;line-height:1.7;text-align:center;padding:12px}
+.recbadge{position:absolute;left:10px;top:10px;z-index:2;font-weight:800;font-size:12.5px;padding:4px 11px;border-radius:14px;
+  background:rgba(12,20,28,.82);border:1px solid var(--border-dim);color:var(--dim)}
+#estop{position:fixed;right:18px;bottom:18px;z-index:99;width:150px;height:150px;border-radius:50%;
+  border:6px solid #ffd23f;background:radial-gradient(#e2283f,#8f0f1f);color:#fff;font:800 22px/1.15 var(--mono);
+  box-shadow:0 4px 18px rgba(0,0,0,.6);cursor:pointer}
+#estop:active{transform:scale(.96)}
+#estop small{display:block;font-size:12px;font-weight:600;margin-top:4px}
+.recbadge.on{color:#fff;background:rgba(216,72,94,.9);border-color:var(--red)}
+.recbadge.on::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#fff;margin-right:7px;
+  vertical-align:1px;animation:recblink 1s steps(2) infinite}
+@keyframes recblink{50%{opacity:0}}
+.recside{overflow-y:auto}
+.recstep{flex:none;border:1px solid var(--border-dim);border-radius:7px;background:#13222b;padding:9px 11px;display:flex;flex-direction:column;gap:7px}
+.recstep h4{margin:0;font-size:12.5px;color:var(--title);font-weight:800;display:flex;gap:7px;align-items:center}
+.recstep h4 .no{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;border-radius:50%;
+  background:#1c3a40;color:var(--title);font-size:11px;flex:none}
+.hint{font-size:11px;color:var(--dim);line-height:1.5}
+.sysrow{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:10px;background:#1a2934;color:var(--dim);
+  border:1px solid var(--border-dim);white-space:nowrap}
+.chip.ok{color:var(--green);border-color:#2c5a2e}
+.chip.bad{color:var(--red);border-color:#5a2c35}
+.recform{display:grid;grid-template-columns:auto 1fr;gap:6px 9px;align-items:center;font-size:11.5px}
+.recform label{color:var(--dim);white-space:nowrap}
+.recform input,.recform select{font-family:var(--mono);font-size:12px;background:#0e1820;color:var(--white);
+  border:1px solid var(--border-dim);border-radius:5px;padding:4px 7px;min-width:0}
+.recform input:disabled,.recform select:disabled{opacity:.55}
+.recform small{grid-column:2;color:var(--faint);font-size:10.5px;margin-top:-3px}
+.gbtn{font-family:var(--mono);font-weight:700;font-size:12px;cursor:pointer;border:1px solid var(--border-dim);
+  background:#1c2c36;color:var(--text);padding:5px 12px;border-radius:6px;white-space:nowrap}
+.gbtn:hover{filter:brightness(1.14)}
+.gbtn:disabled{opacity:.4;cursor:not-allowed;filter:none}
+.gbtn.stop{color:var(--amber);border-color:#5a4a2c}
+.gbtn.rec{color:#fff;background:#7a2533;border-color:var(--red)}
+.recbtns{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.recbtns .gbtn{padding:10px 8px;font-size:13.5px}
+.recbtns .wide{grid-column:1 / -1;padding:6px 8px;font-size:11.5px}
+.cmsg{font-size:11px;color:var(--dim);min-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmsg.err{color:var(--red)}
+.recnow{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:11.5px}
+.recnow span{color:var(--dim)}
+.recnow b{color:var(--white);font-variant-numeric:tabular-nums}
+.recsess{display:flex;flex-direction:column;gap:3px;font-size:11px}
+.recsess div{display:grid;grid-template-columns:1fr auto auto;gap:8px;padding:3px 6px;border-radius:4px;background:#0e1820}
+.recsess .r{color:var(--faint)}
+.recsess .bad{color:var(--amber)}
+.armrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.armrow select{font-family:var(--mono);font-size:12px;background:#0e1820;color:var(--white);border:1px solid var(--border-dim);
+  border-radius:5px;padding:3px 6px}
+.gbtn.sm{padding:3px 9px;font-size:11.5px}
+.gbtn.halt{color:#fff;background:#6b4a14;border-color:var(--amber)}
+.jtab{display:grid;grid-template-columns:auto 1fr auto auto;gap:4px 8px;align-items:center;font-size:11.5px}
+.jtab span{color:var(--dim)}
+.jtab b{color:var(--white);font-variant-numeric:tabular-nums;text-align:right}
+.jtab .gbtn{padding:2px 12px;font-size:13px}
+#armBox.off .jtab,#armBox.off .armrow:nth-child(3){opacity:.45}
+details summary{cursor:pointer;color:var(--title);font-size:11.5px;font-weight:700}
+details ul{margin:6px 0 0;padding-left:17px;font-size:11px;color:var(--dim);line-height:1.6}
+details pre{margin-top:6px;max-height:160px;overflow:auto;font-size:10.5px;color:var(--dim);white-space:pre-wrap;
+  background:#0e1820;border-radius:5px;padding:6px}
+code{color:var(--text)}
+@media(max-width:900px){body{padding:0;overflow:auto;height:auto}.term{border-radius:0;height:auto;min-height:100vh}
+  .body{grid-template-columns:1fr}.reccam{min-height:42vh}}
+.anbtns{display:flex;flex-wrap:wrap;gap:6px}
+.animgs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.animgs a{position:relative;display:block;border:1px solid var(--border-dim);border-radius:5px;overflow:hidden;background:#0b141b}
+.animgs img{display:block;width:100%;aspect-ratio:848/480;object-fit:cover}
+.animgs span{position:absolute;left:4px;top:3px;font-size:10px;font-weight:700;color:#fff;background:rgba(12,20,28,.75);padding:1px 5px;border-radius:8px}
+.anlog{max-height:170px;overflow:auto;font-size:10.5px;line-height:1.35;background:#0e1820;border:1px solid var(--border-dim);
+  border-radius:5px;padding:6px 8px;white-space:pre-wrap;color:var(--text)}
+.ansum{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;font-size:11px}
+.ansum b{color:var(--white);font-weight:700}
+</style></head><body>
+<div class="term">
+  <div class="titlebar">🎥 <b>WXAI 손목 카메라 녹화</b><span class="hint">팔로워 1대 · 카메라 1대</span>
+    <span class="mock" id="mockTag">MOCK — 가짜 카메라 (실제 영상 아님)</span></div>
+  <div class="body">
+    <div class="dockcol">
+      <div class="dock-h">🎥 손목 카메라 <span class="dstat" id="recCamStat"></span></div>
+      <div class="reccam">
+        <span class="recbadge" id="recBadge">녹화 안 함</span>
+        <img id="recImg" alt="손목 카메라">
+        <div class="cellempty" id="recEmpty">화면 없음</div>
+      </div>
+    </div>
+    <div class="dockcol recside">
+      <div class="recstep">
+        <h4><span class="no">1</span>준비 확인</h4>
+        <div class="sysrow"><span class="chip" id="chipCam">카메라 –</span><span class="chip" id="chipArm">로봇 –</span>
+          <span class="chip" id="chipJob">–</span></div>
+        <div class="hint" id="recReady">카메라(D405)가 USB 에 꽂혀 있어야 녹화할 수 있어요.</div>
+      </div>
+      <div class="recstep">
+        <h4><span class="no">2</span>녹화 설정</h4>
+        <div class="recform">
+          <label for="recIp">로봇 IP</label><input type="text" id="recIp" value="192.168.1.103" maxlength="15">
+          <small>어느 로봇 영상인지 파일에 적어두는 용도예요. 로봇에 연결하지 않고, 움직이지도 않아요.</small>
+          <label for="recSize">화질</label>
+          <select id="recSize"><option value="848x480" selected>848×480 (추천)</option>
+            <option value="1280x720">1280×720 (선명, 용량 약 2배)</option><option value="640x360">640×360 (가벼움)</option></select>
+          <label for="recFps">초당 장수</label>
+          <select id="recFps"><option value="15" selected>15장 (추천)</option><option value="30">30장 (부드럽게, 용량 2배)</option>
+            <option value="10">10장</option><option value="5">5장 (오래 녹화)</option></select>
+          <label for="recSeg">파일 나누기</label>
+          <select id="recSeg"><option value="5" selected>5분마다 (추천)</option><option value="1">1분마다</option>
+            <option value="10">10분마다</option><option value="30">30분마다</option></select>
+          <small>긴 녹화를 여러 파일로 나눠요. 중간에 꺼져도 앞 파일은 안전해요.</small>
+        </div>
+      </div>
+      <div class="recstep" id="armBox">
+        <h4>🦾 팔 조작 <span class="chip" id="chipArmSrv">팔 서버 –</span></h4>
+        <div class="armrow">
+          <button class="gbtn" id="btnArmConn" onclick="armConnect()">연결 (위 로봇 IP)</button>
+          <button class="gbtn" id="btnArmDisc" onclick="armDisconnect()" title="홈 → 슬립으로 접고 끊어요">연결 끊기 (접기)</button>
+          <button class="gbtn halt" id="btnHalt" onclick="arm('halt', {})">■ 멈춤</button>
+          <button class="gbtn" id="btnCalib" style="display:none" onclick="openCalib()" title="reBot 고정 카메라 보정 (보드 코너 찍기) 화면을 새 탭으로">🎯 카메라 보정</button>
+        </div>
+        <div class="armrow">
+          <label class="hint">한 번에</label>
+          <select id="armStep"><option value="1">1°</option><option value="3" selected>3°</option><option value="5">5°</option><option value="10">10°</option><option value="30">30°</option></select>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'home'})">홈</button>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'sleep'})">슬립</button>
+          <button class="gbtn sm" onclick="arm('grip', {open: true})">그리퍼 열기</button>
+          <button class="gbtn sm" onclick="arm('grip', {open: false})">그리퍼 닫기</button>
+          <select id="gripProfile" onchange="gripProfile(this)" title="지금 끼운 손가락 종류. 닫기는 그 종류의 닫힘 위치까지만 가요. 연결할 때마다 볼트용으로 시작"></select>
+          <span class="hint" id="gripState"></span>
+        </div>
+        <div class="armrow posrow" id="scanRow">
+          <label class="hint" title="저장 자세로 간 뒤 그 위 +15~+60mm, 앞뒤·좌우 ±40mm 안 50곳을 직선으로(80mm/s) 돌며 가까이 사진. 저장 자세는 앵커 바로 위(손끝이 앵커에 안 닿게), 앵커가 화면 가운데. 팔이 못 가는 자리는 미리 계산해 건너뜀. 저장 자세보다 아래로는 안 내려가요. 녹화를 스캔이 직접 켜고 꺼요">📷 스캔</label>
+          <select id="scanSlot"></select>
+          <button class="gbtn sm" id="btnScan" onclick="scanStart()">50장 찍기</button>
+          <span class="hint" id="scanMsg"></span>
+        </div>
+        <div class="armrow posrow" id="heRow">
+          <label class="hint" title="핸드아이 캘리브레이션 (손목 카메라가 link_6 에 어떻게 달렸나 실측). 조그로 ChArUco 보드가 화면 가운데에 다 보이게(카메라-보드 30~35cm) 맞춘 '지금 자세'에서 시작. 보드를 찾고, 관절을 흔든 20자세를 돌며 찍은 뒤 바로 계산하고 지금 자세로 돌아와요. 보드는 작업대에 고정, 움직이면 안 돼요. 녹화를 직접 켜고 꺼요">🎯 보정 촬영</label>
+          <input id="heSq" type="number" step="0.01" min="10" max="40" placeholder="칸 1개 mm" style="width:7em" title="칸 개수(54)가 아니라 칸 하나 크기. 인쇄한 보드 가로 6칸 전체 길이(mm) ÷ 6. 예: 149.8 ÷ 6 = 24.97 (보통 약 25)">
+          <button class="gbtn sm" id="btnHe" onclick="heStart()">지금 자세에서 21장 찍고 계산</button>
+          <span class="hint" id="heMsg"></span>
+        </div>
+        <div class="armrow posrow" id="msRow">
+          <label class="hint" title="팔은 안 움직여요. 지금 자세에서 카메라로 1장 찍고, 아래 사진에서 사각형 모서리 4곳(1 왼위, 2 오른위, 3 왼아래, 4 오른아래)을 클릭하면 작업면 높이 z 와 만나는 로봇 좌표가 나와요. 사진에 ChArUco 보드가 보이면 보드 좌표·높이도 같이. 가장 최근 🎯 보정 결과를 써요">📍 위치 재기</label>
+          <button class="gbtn sm" id="btnMs" onclick="msStart()">사진 찍기</button>
+          <span class="hint" id="msMsg"></span>
+        </div>
+        <pre class="hint" id="msText" style="white-space:pre-wrap;margin:2px 0 0 0"></pre>
+        <div id="msClickBox" style="display:none;margin-top:4px">
+          <div class="hint">사진에서 사각형 모서리를 <b>1 왼쪽 위 → 2 오른쪽 위 → 3 왼쪽 아래 → 4 오른쪽 아래</b> 순서로 클릭 · 작업면 높이 z
+            <input id="msZ" type="number" step="0.1" style="width:6em" title="잡는 자리 면의 로봇 베이스 높이 z(mm). 보드를 그 면에 놓고 📍 로 재면 자동으로 들어가요"> mm
+            <button class="gbtn sm" onclick="msClickReset()">다시 클릭</button>
+            <button class="gbtn sm" id="btnMsCalc" onclick="msClickCalc()" disabled>계산</button></div>
+          <div id="msImgWrap" style="position:relative;display:inline-block;max-width:100%;cursor:crosshair">
+            <img id="msImg" style="max-width:100%;display:block" onclick="msImgClick(event)">
+          </div>
+          <pre class="hint" id="msClickText" style="white-space:pre-wrap;margin:2px 0 0 0"></pre>
+        </div>
+        <div class="armrow posrow" id="linearRow">
+          <label class="hint" title="손끝 방향·앞뒤·좌우는 그대로 두고 수직으로만 곧게 (20mm/s). 앵커를 볼트에 끼울 때: 볼트 바로 위 자세 → ↓ 60mm">↕ 직선</label>
+          <select id="linMm"><option value="10">10mm</option><option value="20">20mm</option><option value="30">30mm</option><option value="60" selected>60mm (볼트 길이)</option></select>
+          <button class="gbtn sm" onclick="linear(-1)">↓ 직선 내리기</button>
+          <button class="gbtn sm" onclick="linear(1)">↑ 직선 올리기</button>
+        </div>
+        <div class="armrow posrow" id="photoPoseRow">
+          <label class="hint" title="빈피킹 스캔 자세(손목 카메라가 바로 아래) 와 재스캔 자리. 그리퍼는 그대로">📸 사진 자세</label>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'scan'})">스캔</button>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'scan_left'})">스캔 왼쪽</button>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'scan_right'})">스캔 오른쪽</button>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'near'})">가까이</button>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'near_left'})">가까이 왼쪽</button>
+          <button class="gbtn sm" onclick="arm('pose', {name: 'near_right'})">가까이 오른쪽</button>
+        </div>
+        <div id="savedPoses"></div>
+        <div class="armrow" id="jrecRow" style="display:none">
+          <label class="hint">관절 녹화</label>
+          <select id="jrecHz"><option value="100" selected>100Hz</option><option value="200">200Hz</option>
+            <option value="50">50Hz</option><option value="10">10Hz</option></select>
+          <button class="gbtn sm" id="btnJrec" onclick="jrecToggle()">⏺ 관절 녹화 시작</button>
+          <span class="hint" id="jrecInfo"></span>
+        </div>
+        <div class="jtab" id="armJoints"></div>
+        <div class="cmsg" id="armMsg"></div>
+        <div class="hint">⚠ 팔 앞에 사람이 있을 때만. 처음엔 1~5°로. 천천히 움직이고(최소 1초), 움직이는 중엔 다른 명령을 안 받아요. ■ 멈춤은 그 자리 고정일 뿐 비상정지가 아니에요.
+          녹화 중 팔이 연결돼 있으면 관절값이 녹화 폴더 <code>joints.csv</code> 에 같이 저장돼요.</div>
+      </div>
+      <div class="recstep" id="anchorBox">
+        <h4>🔩 앵커 C 자동 잡기 <span class="chip" id="chipAnchor">대기</span></h4>
+        <div class="anbtns">
+          <button class="gbtn sm" id="btnAnA" onclick="anchorRun('approach')" title="위에서 찾기 → 가까이 보기 → 집기 직전 자세(G1x, 38° 고정)에서 멈춤">① 접근</button>
+          <button class="gbtn sm" id="btnAnI" onclick="anchorRun('insert')" title="손가락 방향으로 밀어 넣고(G1x_END) 그리퍼를 열어 잡힘 확인. 여기서 끝">② 밀고 열기</button>
+          <button class="gbtn sm" id="btnAnAll" onclick="anchorRun('all')">①+② 전체</button>
+          <button class="gbtn sm" id="btnAnO" onclick="anchorRun('retract')" title="시험용: 잡은 채로 손가락 방향으로 빼고 위로">빼기</button>
+          <button class="gbtn sm" id="btnAnL" onclick="anchorRun('lift')" title="시험용: 40mm 들기">들기</button>
+          <button class="gbtn sm" id="btnAnR" onclick="anchorRun('release')" title="35mm 내려 닫아서 놓고, 손가락 방향으로 빼고 위로">내려놓기</button>
+          <button class="gbtn sm stop" id="btnAnS" onclick="anchorStop()" disabled>■ 멈춤</button>
+        </div>
+        <div class="anbtns" style="margin-top:6px">
+          <b style="font-size:12px;align-self:center">저장값(관절)</b>
+          <button class="gbtn sm" id="btnAnT1" onclick="anchorRun('teach_g1a')" title="마지막으로 잡힌 실행의 관절을 컨베이어1 칸에 저장 (팔 안 움직임)">컨베이어1 저장</button>
+          <button class="gbtn sm" id="btnAnT2" onclick="anchorRun('teach_g1b')" title="마지막으로 잡힌 실행의 관절을 컨베이어2 칸에 저장 (팔 안 움직임)">컨베이어2 저장</button>
+          <button class="gbtn sm" id="btnAnF1" onclick="anchorRun('fixed_g1a')" title="저장한 관절로 집기 직전 → 직선으로 넣기 → 그리퍼 열기">컨베이어1 잡기</button>
+          <button class="gbtn sm" id="btnAnF2" onclick="anchorRun('fixed_g1b')" title="저장한 관절로 집기 직전 → 직선으로 넣기 → 그리퍼 열기">컨베이어2 잡기</button>
+          <label style="font-size:12px;align-self:center"><input type="checkbox" id="anCheck" checked> 위에서 확인(앵커 C인지·자리 ±4mm)</label>
+        </div>
+        <div class="ansum" id="anTeach"></div>
+        <div class="ansum" id="anSum"></div>
+        <div class="animgs" id="anImgs"></div>
+        <pre class="anlog" id="anLog">–</pre>
+        <div class="hint">① 끝나면 팔이 앵커 바로 앞에 멈춰요 — 손가락이 콩팥 구멍 정면인지 보고 ② 를 누르세요.
+          ② 는 밀어 넣고 그리퍼를 열면 끝 — 요약에 '잡힘'(83N)이 나와야 해요. 앞면에 부딪히면 2mm 낮춰 다시(최대 2번).
+          통 안에 손이 있으면 안 돼요(사진에 찍히면 잘못 인식). 녹화·화면 확인 중엔 안 돌아요(카메라를 씀).</div>
+      </div>
+      <div class="recstep">
+        <h4><span class="no">3</span>시작 / 정지</h4>
+        <div class="recbtns">
+          <button class="gbtn rec" id="btnStart" onclick="recStart()">● 녹화 시작</button>
+          <button class="gbtn stop" id="btnStop" onclick="recStop()" disabled>■ 녹화 정지</button>
+          <button class="gbtn wide" id="btnView" onclick="recPreview()">📷 화면 확인 (녹화 안 함 · 카메라 각도 맞출 때)</button>
+        </div>
+        <div class="cmsg" id="recMsg"></div>
+      </div>
+      <div class="recstep">
+        <h4><span class="no">4</span>지금 상태</h4>
+        <div class="recnow">
+          <span>녹화 시간</span><b id="recDur">–</b>
+          <span>지금 파일</span><b id="recSegName">–</b>
+          <span>저장한 장수</span><b id="recFrames">–</b>
+          <span>이번 녹화 용량</span><b id="recBytes">–</b>
+          <span>남은 디스크</span><b id="recFree">–</b>
+        </div>
+        <div class="hint">남은 디스크가 5GB 아래로 떨어지면 지금 파일을 저장하고 자동으로 멈춰요.</div>
+      </div>
+      <div class="recstep">
+        <h4>📁 최근 녹화</h4>
+        <div class="recsess" id="recSess"><div><span class="r">아직 없음</span></div></div>
+      </div>
+      <details>
+        <summary>❓ 도움말</summary>
+        <ul>
+          <li>카메라는 한 번에 한 프로그램만 쓸 수 있어요. 녹화 중에는 다른 프로그램이 카메라를 못 열어요.</li>
+          <li><b>녹화 정지</b>를 누르면 지금 파일을 마무리 저장해요 (몇 초). 안 멈추면 한 번 더 누르면 강제로 끝내요 (마지막 파일은 깨질 수 있어요).</li>
+          <li>저장 위치: <code id="recDir">–</code><code>\&lt;시작 시각&gt;\</code> — 영상(mp4) + 장마다 시각(csv) + 정보(session.json).</li>
+          <li>영상에 글자를 덧씌우지 않아 학습용 원본 그대로 저장돼요. 로봇 관절값은 저장하지 않아요.</li>
+          <li>mp4 가 Windows 기본 플레이어에서 안 열리면 VLC 로 여세요.</li>
+        </ul>
+      </details>
+      <details>
+        <summary>⌨ 콘솔 (마지막 작업 출력)</summary>
+        <pre id="console">–</pre>
+      </details>
+    </div>
+  </div>
+</div>
+<script>
+let st = null;
+const KIND_KO = {record: "녹화", preview: "화면 확인"};
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m >= 60 ? Math.floor(m/60) + "시간 " + (m%60) + "분" : (m ? m + "분 " : "") + s + "초";
+}
+function fmtBytes(b) { if (b == null) return "–"; return b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : (b / 1e6).toFixed(0) + " MB"; }
+function setMsg(t, err) { const el = document.getElementById("recMsg"); el.textContent = t || ""; el.classList.toggle("err", !!err); el.title = t || ""; }
+async function api(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({ok: false, error: "응답 오류 " + r.status}));
+  if (!j.ok) throw new Error(j.error || ("오류 " + r.status));
+  return j.result;
+}
+function ipVal() { return document.getElementById("recIp").value.trim(); }
+// 실시간 영상: 긴 연결(MJPEG) 하나 대신 최신 사진 1장씩 계속 받아 온다.
+// 터널·중계가 막히거나 끊겨도 4초 뒤 다음 요청으로 다시 이어짐 (예전엔 첫 연결이 막히면 그 장면에서 멈춤).
+let liveOn = false, liveBusy = false;
+function setLive(on) {
+  liveOn = on;
+  if (on && !liveBusy) liveLoop();
+  if (!on) {
+    const img = document.getElementById("recImg");
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+    img.removeAttribute("src");
+  }
+}
+async function liveLoop() {
+  liveBusy = true;
+  const img = document.getElementById("recImg");
+  while (liveOn) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 4000);
+    let ok = false;
+    try {
+      const r = await fetch("/api/live.jpg?r=" + Date.now(), {signal: ac.signal, cache: "no-store"});
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        if (!liveOn) { URL.revokeObjectURL(url); break; }
+        const old = img.src;
+        img.src = url;
+        if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        ok = true;
+      }
+    } catch (e) { /* 시간 초과·연결 끊김 → 잠깐 뒤 다시 */ }
+    clearTimeout(timer);
+    await new Promise(res => setTimeout(res, ok ? 70 : 500));
+  }
+  liveBusy = false;
+}
+async function poll() {
+  try {
+    const r = await fetch("/api/status?ip=" + encodeURIComponent(ipVal()));
+    if (r.ok) { st = await r.json(); render(st); }
+  } catch (e) { setMsg("화면 서버와 연결 끊김 — record_app 창이 켜져 있는지 확인", true); }
+}
+async function recStart() {
+  const opts = {arm_ip: ipVal(), size: document.getElementById("recSize").value,
+                fps: parseInt(document.getElementById("recFps").value, 10),
+                segment_min: parseInt(document.getElementById("recSeg").value, 10)};
+  if (!/^[0-9]{1,3}([.][0-9]{1,3}){3}$/.test(opts.arm_ip)) { setMsg("로봇 IP 를 192.168.1.103 같은 형식으로 넣어주세요", true); return; }
+  try { const r = await api("/api/start", {kind: "record", opts}); setMsg("녹화 시작 (pid " + r.pid + ") — 카메라 여는 데 몇 초 걸려요"); }
+  catch (e) { setMsg(e.message, true); }
+  poll();
+}
+async function recStop() {
+  try { const r = await api("/api/stop", {}); setMsg(r.force ? "강제 종료 보냄" : "정지 보냄 — 지금 파일을 마무리 저장하는 중"); }
+  catch (e) { setMsg(e.message, true); }
+  poll();
+}
+async function recPreview() {
+  const job = st && st.job;
+  try {
+    if (job && job.kind === "preview") { await api("/api/stop", {}); setMsg("화면 확인 끔 (카메라 놓음)"); }
+    else { await api("/api/start", {kind: "preview", opts: {}}); setMsg("화면 확인 켬 — 저장은 안 돼요"); }
+  } catch (e) { setMsg(e.message, true); }
+  poll();
+}
+function render(c) {
+  const job = c.job, rec = c.record || {}, rs = rec.status || null, foreign = c.foreign;
+  const recording = !!(job && job.kind === "record") || !!foreign;
+  const previewing = !!(job && job.kind === "preview");
+  document.getElementById("mockTag").classList.toggle("on", !!c.mock);
+  document.getElementById("recDir").textContent = rec.dir || "–";
+  // 1 준비 확인
+  const cams = c.camera || [];
+  const cc = document.getElementById("chipCam");
+  cc.textContent = cams.length ? (c.mock ? "가짜 카메라 ✓" : "카메라 ✓") : "카메라 없음 ✗";
+  cc.className = "chip " + (cams.length ? "ok" : "bad"); cc.title = cams.map(d => d.name).join("\n");
+  const ac = document.getElementById("chipArm");
+  const ip = recording && rs && rs.arm_ip ? rs.arm_ip : ipVal();
+  let armOk = null;
+  if (recording && rs && rs.arm_ip) armOk = rs.arm_ping;
+  else if (c.arm && c.arm.ip === ip) armOk = c.arm.ok;
+  ac.textContent = "로봇 ." + ip.split(".").pop() + (armOk === true ? " ✓" : (armOk === false ? " 응답 없음" : " …"));
+  ac.className = "chip" + (armOk === true ? " ok" : (armOk === false ? " bad" : ""));
+  ac.title = armOk === false ? "로봇 전원·랜선·IP 를 확인하세요 (영상 녹화는 그래도 돼요)" : ip;
+  const jc = document.getElementById("chipJob");
+  jc.textContent = recording ? "녹화 중" : (previewing ? "화면 확인 중" : "대기 ✓");
+  jc.className = "chip ok";
+  document.getElementById("recReady").textContent = foreign
+    ? "이 화면을 켜기 전에 시작한 녹화가 돌고 있어요 (pid " + foreign.pid + "). ③ 녹화 정지로 끌 수 있어요."
+    : (!cams.length ? "카메라(D405)가 안 보여요. USB 를 꽂거나 다시 꽂아보세요."
+       : (recording ? "녹화 중이에요. 끝내려면 ③ 녹화 정지." : "준비 완료. ② 설정을 확인하고 ③ 녹화 시작을 누르세요."));
+  // 2 설정 (녹화 중엔 잠금)
+  for (const id of ["recIp", "recSize", "recFps", "recSeg"]) document.getElementById(id).disabled = recording;
+  // 3 버튼
+  document.getElementById("btnStart").disabled = recording || !cams.length;
+  const bs = document.getElementById("btnStop");
+  bs.disabled = !recording;
+  bs.textContent = recording && c.stop_sent ? "■ 강제 종료" : "■ 녹화 정지";
+  const bv = document.getElementById("btnView");
+  bv.disabled = recording || (!cams.length && !previewing);
+  bv.textContent = previewing ? "📷 화면 확인 끄기" : "📷 화면 확인 (녹화 안 함 · 카메라 각도 맞출 때)";
+  // 카메라 칸
+  const started = job ? job.started : (rs ? rs.started : c.now);
+  const badge = document.getElementById("recBadge");
+  badge.classList.toggle("on", recording);
+  badge.textContent = recording ? "REC " + fmtDur(c.now - started) : (previewing ? "화면 확인 중 (녹화 안 함)" : "녹화 안 함");
+  const lv = c.live || {};
+  const fresh = (recording || previewing) && lv.mtime && (c.now - lv.mtime) < 3;
+  const img = document.getElementById("recImg");
+  setLive(recording || previewing);
+  img.style.display = fresh ? "block" : "none";
+  const emp = document.getElementById("recEmpty");
+  emp.style.display = fresh ? "none" : "";
+  emp.innerHTML = (recording || previewing)
+    ? "카메라 여는 중…<br>몇 초 지나도 안 나오면 오른쪽 아래 ⌨ 콘솔을 보세요"
+    : "화면 없음<br>오른쪽 <b>📷 화면 확인</b>(녹화 안 함) 또는 <b>● 녹화 시작</b>을 누르면 여기 나와요";
+  document.getElementById("recCamStat").textContent = rs && recording ? rs.width + "×" + rs.height + " · " + rs.fps + "장/초 · 로봇 " + (rs.arm_ip || "-") : "";
+  // 4 지금 상태
+  const live = recording && rs && rs.recording;
+  document.getElementById("recDur").textContent = recording ? fmtDur(c.now - started) : "–";
+  document.getElementById("recSegName").textContent = live && rs.segment ? rs.segment + " (" + rs.segments + "번째)" : "–";
+  document.getElementById("recFrames").textContent = live ? rs.frames.toLocaleString() + "장" : "–";
+  document.getElementById("recBytes").textContent = live ? fmtBytes(rs.bytes) : "–";
+  document.getElementById("recFree").textContent = rs && rs.free_gb != null ? rs.free_gb + " GB" : "–";
+  // 최근 녹화
+  const ss = rec.sessions || [];
+  document.getElementById("recSess").innerHTML = ss.length ? ss.map(x => {
+    const n = x.name, when = n.slice(4, 6) + "/" + n.slice(6, 8) + " " + n.slice(9, 11) + ":" + n.slice(11, 13);
+    const ok = !x.end_reason || x.end_reason === "정지";
+    const dur = x.frames && x.fps ? fmtDur(x.frames / x.fps) : "";
+    const reason = x.ended ? (ok ? "정상" : x.end_reason) : "녹화 중";
+    return '<div title="' + esc(n + " · 로봇 " + (x.arm_ip || "-") + " · " + (x.end_reason || "")) + '"><span>' + when +
+      (x.mock ? " · MOCK" : "") + " · " + x.segments + "개 파일" + (dur ? " · " + dur : "") + '</span><span class="r">' +
+      fmtBytes(x.bytes) + '</span><span class="' + (ok ? "r" : "bad") + '">' + esc(reason) + "</span></div>";
+  }).join("") : '<div><span class="r">아직 없음</span></div>';
+  document.getElementById("console").textContent = (c.console || []).join("\n") || "–";
+  renderArm(c.robot || {}, recording, c.joint_rows || 0);
+  renderScan(c, !!(c.robot || {}).connected);
+  renderHe(c, !!(c.robot || {}).connected);
+  renderMs(c, !!(c.robot || {}).connected);
+  renderAnchor(c, !!(c.robot || {}).connected);
+}
+/* ── 🦾 팔 조작 ── */
+const JNAMES = ["J0", "J1", "J2", "J3", "J4", "J5"];   // 2026-12-03 번호로
+let armBusy = false, armErrUntil = 0;
+function armSetMsg(t, err) {
+  if (!err && Date.now() < armErrUntil) return;   // 오류는 5초 동안 보이게
+  if (err) armErrUntil = Date.now() + 5000;
+  const el = document.getElementById("armMsg"); el.textContent = t || ""; el.classList.toggle("err", !!err); el.title = t || "";
+}
+async function arm(action, body) {
+  if (armBusy) return;
+  armBusy = true;
+  try { await api("/api/arm/" + action, body); }
+  catch (e) { armSetMsg(e.message, true); }
+  finally { armBusy = false; }
+  poll();
+}
+function gripProfile(sel) {
+  const name = sel.value, label = sel.options[sel.selectedIndex].text;
+  // 볼트용 손가락에 앵커용 기준으로 닫으면 손가락끼리 계속 밀어 기어·모터에 무리 → 앵커용은 한 번 더 확인
+  if (name !== "bolt" && !confirm(label + " 손가락을 끼웠나요?\n\n볼트용 손가락이 끼워진 채로 " + label + " 기준으로 닫으면\n손가락끼리 계속 밀어서 기어·모터에 무리가 가요.")) {
+    sel.value = sel.dataset.cur || "bolt";
+    return;
+  }
+  arm("grip_profile", {name});
+}
+let savedPosesKey = "";
+// 칸 목록은 서버(record_app.POSE_GROUP_SLOTS)가 준다. 서버가 안 주면(옛 서버) 이 기본값.
+const POSE_GROUPS = [
+  ["anchor", "앵커", [["G1A", ""], ["G1A_END", ""], ["G1B", ""], ["G1B_END", ""], ["G2", ""], ["G3", ""], ["G4", ""], ["G5", ""]]],
+  ["spacer", "스페이서", [["G1", ""], ["G2", ""], ["G3", ""], ["G4", ""]]],
+];
+function renderSavedPoses(r) {
+  const box = document.getElementById("savedPoses");
+  const saved = (r && r.saved_poses) || {};
+  const groups = (r && r.pose_groups) || POSE_GROUPS;
+  const on = !!(r && r.connected), busy = !!(r && r.busy);
+  const key = JSON.stringify([saved, groups, on, busy]);
+  if (key === savedPosesKey) return;
+  savedPosesKey = key;
+  box.innerHTML = "";
+  groups.forEach(([g, gname, slots]) => {
+    const row = document.createElement("div");
+    row.className = "armrow";
+    const lab = document.createElement("label");
+    lab.className = "hint";
+    lab.textContent = "📌 " + gname;
+    lab.title = "💾 = 지금 자세를 그 칸에 저장 (Shift+클릭 = 지우기), G 버튼 = 저장한 자세로 이동 (그리퍼는 그대로). 팔마다 따로 저장";
+    row.appendChild(lab);
+    slots.forEach(([s, desc]) => {
+      const slot = g + "/" + s, p = saved[slot], nm = gname + " " + s;
+      const d = desc ? "\n" + desc : "";
+      const go = document.createElement("button");
+      go.className = "gbtn sm";
+      go.textContent = s + (p ? " ▶" : " –");
+      go.disabled = !on || busy || !p;
+      go.title = (p ? nm + " 로 이동 — 저장 " + p.saved + d + "\n" + p.joints.slice(0, 6).map(v => (v * 180 / Math.PI).toFixed(1) + "°").join(", ") : nm + " 비어 있음 — 💾 로 저장" + d);
+      go.onclick = () => arm("goto", {slot});
+      const sv = document.createElement("button");
+      sv.className = "gbtn sm";
+      sv.textContent = "💾";
+      sv.title = "지금 자세를 " + nm + " 에 저장 (Shift+클릭 = 지우기)";
+      sv.disabled = !on || busy;
+      sv.onclick = (ev) => {
+        if (ev.shiftKey) { if (p && confirm(nm + " 를 지울까요?")) arm("clear", {slot}); return; }
+        if (!confirm(p ? nm + " 에 저장된 자세를 지금 자세로 덮어쓸까요?" : "지금 자세를 " + nm + " 에 저장할까요?")) return;
+        arm("save", {slot});
+      };
+      row.appendChild(go); row.appendChild(sv);
+    });
+    box.appendChild(row);
+  });
+}
+async function openCalib() {
+  const w = window.open("about:blank", "_blank");
+  armSetMsg("카메라 보정 화면 켜는 중…");
+  try {
+    const r = await fetch("/api/calib/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error);
+    if (w) w.location = "/calib/"; else location.href = "/calib/";
+    armSetMsg("카메라 보정 화면 열림 (새 탭)");
+  } catch (e) { if (w) w.close(); armSetMsg("보정 화면 실패: " + e.message, true); }
+}
+function armConnect() {
+  const ip = ipVal();
+  if (!confirm(ip + " 팔에 연결할까요? (연결만 해서는 움직이지 않아요)")) return;
+  armSetMsg("연결 중…"); arm("connect", {ip});
+}
+function armDisconnect() {
+  if (!confirm("팔을 홈 → 슬립으로 접고 연결을 끊을까요? (팔이 움직여요)")) return;
+  armSetMsg("접는 중… (몇 초)"); arm("disconnect", {});
+}
+let jrecOn = false;
+function jrecToggle() {
+  arm("jrec", jrecOn ? {on: false} : {on: true, hz: parseInt(document.getElementById("jrecHz").value, 10)});
+}
+async function estop() {
+  try { const r = await api("/api/estop", {}); armSetMsg(r.msg, true); }
+  catch (e) { armSetMsg("비상 정지 실패: " + e.message + " — 실제 비상정지 버튼을 누르세요", true); }
+  poll();
+}
+document.addEventListener("keydown", (ev) => {
+  const tag = (ev.target && ev.target.tagName) || "";
+  if ((ev.key === "Escape" || (ev.key === " " && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(tag)))) { ev.preventDefault(); estop(); }
+});
+function scanStart() {
+  const slot = document.getElementById("scanSlot").value;
+  if (!slot) return;
+  const nm = document.getElementById("scanSlot").selectedOptions[0].text;
+  if (!confirm(nm + " 로 가서 그 위 +50~+120mm, 앞뒤·좌우 ±30mm 안 50곳을 돌며 사진을 찍을까요?\n\n" +
+               "· 녹화를 스캔이 켜고 끝나면 꺼요 (지금 녹화 중이면 먼저 정지)\n· 약 3~4분\n· 문제 생기면 빨간 [비상 정지] 또는 Space/Esc")) return;
+  api("/api/scan/start", {slot}).then(() => poll()).catch(e => armSetMsg(e.message, true));
+}
+function heStart() {
+  const slot = "here";   // 지금 자세 (2026-11-26: 📷 칸의 옛 자세로 가 버려 보드를 못 찾은 일)
+  const sq = parseFloat(document.getElementById("heSq").value);
+  if (!(sq >= 10 && sq <= 40)) { armSetMsg("칸 하나 크기(mm)를 넣으세요 — 칸 개수 말고, 가로 6칸 길이 ÷ 6 (보통 약 25)", true); return; }
+  if (!confirm("지금 자세에서 보드를 찾고, 그 주변 20자세(관절을 조금씩 비틀어)를 돌며 찍은 뒤 X 를 계산할까요?\n\n" +
+               "· 칸 크기 " + sq + "mm\n· 보드는 작업대에 고정 (촬영 중 움직이면 안 됨)\n· 녹화를 직접 켜고 꺼요 (지금 녹화 중이면 먼저 정지)\n" +
+               "· 약 2~3분, 손목이 크게 돌아가요 — 팔 주변 비우기\n· 문제 생기면 빨간 [비상 정지] 또는 Space/Esc")) return;
+  api("/api/handeye/start", {slot, square_mm: sq}).then(() => poll()).catch(e => armSetMsg(e.message, true));
+}
+function msStart() {
+  const sq = parseFloat(document.getElementById("heSq").value);
+  const body = {};
+  if (sq >= 10 && sq <= 40) body.square_mm = sq;   // 🎯 칸이 있으면 보드가 보일 때 보드 높이도 같이 잼 (없어도 됨)
+  api("/api/measure/start", body).then(() => poll()).catch(e => armSetMsg(e.message, true));
+}
+let msClicks = [], msPhotoVer = 0;
+const MS_NAMES = ["1 왼쪽 위", "2 오른쪽 위", "3 왼쪽 아래", "4 오른쪽 아래"];
+function msClickReset() {
+  msClicks = [];
+  document.querySelectorAll("#msImgWrap .msDot").forEach(e => e.remove());
+  document.getElementById("btnMsCalc").disabled = true;
+  document.getElementById("msClickText").textContent = "";
+}
+function msImgClick(ev) {
+  if (msClicks.length >= 4) return;
+  const img = ev.target, r = img.getBoundingClientRect();
+  const u = (ev.clientX - r.left) * img.naturalWidth / r.width, v = (ev.clientY - r.top) * img.naturalHeight / r.height;
+  msClicks.push([u, v]);
+  const dot = document.createElement("span");
+  dot.className = "msDot";
+  dot.textContent = msClicks.length;
+  dot.style.cssText = "position:absolute;left:" + (ev.clientX - r.left - 7) + "px;top:" + (ev.clientY - r.top - 7) +
+    "px;width:14px;height:14px;border-radius:7px;background:#e33;color:#fff;font:bold 10px sans-serif;text-align:center;line-height:14px;pointer-events:none";
+  document.getElementById("msImgWrap").appendChild(dot);
+  document.getElementById("msClickText").textContent = msClicks.map((p, k) => MS_NAMES[k] + " (" + p[0].toFixed(0) + ", " + p[1].toFixed(0) + ")px").join("\n") +
+    (msClicks.length < 4 ? "\n다음: " + MS_NAMES[msClicks.length] : "");
+  document.getElementById("btnMsCalc").disabled = msClicks.length !== 4;
+}
+function msClickCalc() {
+  const z = parseFloat(document.getElementById("msZ").value);
+  if (!isFinite(z)) { armSetMsg("작업면 높이 z(mm)를 넣으세요 — 보드를 그 면에 놓고 📍 로 재면 자동으로 들어가요", true); return; }
+  api("/api/measure/clicks", {points: msClicks, plane_z_mm: z}).then(() => poll()).catch(e => armSetMsg(e.message, true));
+}
+function renderMs(c, on) {
+  const m = c.measure || {}, busy = !!(c.scan || {}).running || !!(c.handeye || {}).running;
+  document.getElementById("btnMs").disabled = !on || !!m.running || busy;
+  document.getElementById("msMsg").textContent = m.running ? "재는 중 · " + m.msg : (m.msg || "");
+  document.getElementById("msText").textContent = m.text || "";
+  const box = document.getElementById("msClickBox");
+  box.style.display = m.photo_ver ? "" : "none";
+  if (m.photo_ver && m.photo_ver !== msPhotoVer) {       // 새 사진 → 클릭 초기화, 작업면 높이 기본값
+    msPhotoVer = m.photo_ver;
+    document.getElementById("msImg").src = "/api/measure/photo.jpg?v=" + m.photo_ver;
+    msClickReset();
+    if (m.plane_z_mm !== null && m.plane_z_mm !== undefined) document.getElementById("msZ").value = m.plane_z_mm;
+  }
+  if (m.click_text && msClicks.length === 4) document.getElementById("msClickText").textContent = m.click_text;
+}
+let anVer = -1;
+const AN_KO = {approach: "① 접근", insert: "② 밀고 열기", retract: "빼기", lift: "들기", all: "①+② 전체", release: "내려놓기",
+               teach_g1a: "컨베이어1 저장", teach_g1b: "컨베이어2 저장", fixed_g1a: "컨베이어1 잡기", fixed_g1b: "컨베이어2 잡기"};
+function anchorRun(step) {
+  const ask = {approach: "팔이 탐색 자세 → 앵커 앞으로 움직여요. 통 안에 손이 없나요?",
+               all: "팔이 앵커를 찾아 끝까지 잡아요. 통 안에 손이 없나요?",
+               insert: "집기 직전 자세에서 밀어 넣고 그리퍼를 열어 잡아요. 진행할까요?",
+               retract: "잡은 채로 손가락 방향으로 빼고 위로 올려요. 진행할까요?",
+               lift: "40mm 위로 들어요. 진행할까요?",
+               release: "넣은 높이까지만 내려서 앵커를 놓아요. 진행할까요?",
+               teach_g1a: "마지막으로 잡힌 실행의 관절을 컨베이어1 저장값으로 덮어써요. 진행할까요?",
+               teach_g1b: "마지막으로 잡힌 실행의 관절을 컨베이어2 저장값으로 덮어써요. 진행할까요?",
+               fixed_g1a: "저장한 관절로 컨베이어1 앵커를 잡아요. 통 안에 손이 없나요?",
+               fixed_g1b: "저장한 관절로 컨베이어2 앵커를 잡아요. 통 안에 손이 없나요?"}[step];
+  if (ask && !confirm(ask)) return;
+  const check = document.getElementById("anCheck").checked;
+  api("/api/anchor/start", {step, check}).then(() => poll()).catch(e => armSetMsg(e.message, true));
+}
+function anchorStop() { api("/api/anchor/stop", {}).then(() => poll()).catch(e => armSetMsg(e.message, true)); }
+function renderAnchor(c, on) {
+  const a = c.anchor || {}, run = !!a.running;
+  const other = !!(c.measure || {}).running || !!(c.scan || {}).running || !!(c.handeye || {}).running || !!c.job;
+  ["btnAnA", "btnAnI", "btnAnO", "btnAnL", "btnAnAll", "btnAnR", "btnAnT1", "btnAnT2"].forEach(id => document.getElementById(id).disabled = !on || run || other);
+  const tc = a.teach || {};
+  document.getElementById("btnAnF1").disabled = !on || run || other || !tc.g1a;
+  document.getElementById("btnAnF2").disabled = !on || run || other || !tc.g1b;
+  document.getElementById("anTeach").innerHTML = [["컨베이어1", tc.g1a], ["컨베이어2", tc.g1b]].map(([k, t]) =>
+    "<span>" + k + "</span><b>" + (t ? esc(t.time + " 저장 (" + t.from_run + ")" + (t.check ? "" : " · 사진 확인 기준 없음")) : "저장값 없음") + "</b>").join("");
+  document.getElementById("btnAnS").disabled = !run;
+  const chip = document.getElementById("chipAnchor");
+  chip.textContent = run ? (AN_KO[a.step] || a.step) + " 중" : (a.rc === 0 ? (AN_KO[a.step] || "") + " 끝" : (a.rc != null ? "중단됨" : "대기"));
+  chip.className = "chip" + (run ? "" : (a.rc === 0 ? " ok" : (a.rc != null ? " bad" : "")));
+  if (a.ver === anVer) return;
+  anVer = a.ver;
+  const log = document.getElementById("anLog");
+  log.textContent = (a.lines || []).join("\n") || "–";
+  log.scrollTop = log.scrollHeight;
+  const sm = a.summary || {}, rows = [["접근", sm.approach], ["확인", sm.check], ["밀기", sm.insert], ["열기", sm.grip], ["들기", sm.lift]].filter(r => r[1]);
+  document.getElementById("anSum").innerHTML = rows.map(r => "<span>" + r[0] + "</span><b>" + esc(r[1]) + "</b>").join("");
+  document.getElementById("anImgs").innerHTML = (a.imgs || []).map(([n, ko]) =>
+    '<a href="/api/anchor/img?name=' + n + '&v=' + a.ver + '" target="_blank"><img src="/api/anchor/img?name=' + n + '&v=' + a.ver + '"><span>' + esc(ko) + '</span></a>').join("");
+}
+function renderHe(c, on) {
+  const h = c.handeye || {}, sc = c.scan || {};
+  document.getElementById("btnHe").disabled = !on || !!h.running || !!sc.running || !!(c.measure || {}).running;
+  document.getElementById("heMsg").textContent = h.running ? "보정 " + h.i + "/" + h.n + " · " + h.msg : (h.msg || "");
+}
+function renderScan(c, on) {
+  const sc = c.scan || {}, saved = ((c.robot || {}).saved_poses) || {};
+  const sel = document.getElementById("scanSlot");
+  const keys = Object.keys(saved).sort();
+  const opts = keys.join("|");
+  if (sel.dataset.opts !== opts) {
+    const cur = sel.value || "spacer/G2";
+    sel.innerHTML = keys.map(k => '<option value="' + k + '">' + (k.split("/")[0] === "spacer" ? "스페이서 " : "앵커 ") + k.split("/")[1] + "</option>").join("");
+    if (keys.indexOf(cur) >= 0) sel.value = cur;
+    sel.dataset.opts = opts;
+  }
+  document.getElementById("btnScan").disabled = !on || !!sc.running || !keys.length;
+  sel.disabled = !!sc.running;
+  document.getElementById("scanMsg").textContent = sc.running ? "스캔 " + sc.i + "/" + sc.n + " · " + sc.msg : (sc.msg || "");
+}
+function linear(sign) {
+  const mm = parseInt(document.getElementById("linMm").value, 10);
+  if (sign < 0 && !confirm("손끝을 수직으로 " + mm + "mm 곧게 내릴까요?\n\n아래에 볼트·앵커 말고 부딪힐 게 없는지 확인하세요. (" + (mm / 20).toFixed(1) + "초, ■ 멈춤으로 세울 수 있어요)")) return;
+  arm("linear", {dz_mm: sign * mm});
+}
+function jog(i, sign) { arm("jog", {joint: i, deg: sign * parseInt(document.getElementById("armStep").value, 10)}); }
+(function buildJoints() {
+  const t = document.getElementById("armJoints");
+  let h = "";
+  JNAMES.forEach((n, i) => {
+    h += '<span>' + i + " " + n + '</span><b id="jv' + i + '">–</b>' +
+         '<button class="gbtn jb" onclick="jog(' + i + ',-1)">−</button><button class="gbtn jb" onclick="jog(' + i + ',1)">+</button>';
+  });
+  // reBot: 그리퍼 모터(J7)도 각도 조그 (열기/닫기 값이 틀어졌을 때 확인·영점용). WXAI 는 숨김.
+  h += '<span>그리퍼</span><b id="jv6">–</b>' +
+       '<button class="gbtn jb gj" onclick="jog(6,-1)">−</button><button class="gbtn jb gj" onclick="jog(6,1)">+</button>';
+  t.innerHTML = h;
+})();
+function renderArm(r, recording, rows) {
+  const box = document.getElementById("armBox");
+  const chip = document.getElementById("chipArmSrv");
+  const on = !!r.connected, srv = !!r.available;
+  chip.textContent = !srv ? "팔 서버 꺼짐" : (on ? "연결됨 ." + String(r.ip).split(".").pop() + (r.busy ? " · 움직이는 중" : "") : "연결 안 됨");
+  chip.className = "chip " + (on ? "ok" : (srv ? "" : "bad"));
+  chip.title = srv ? "" : (r.error || "");
+  box.classList.toggle("off", !on);
+  document.getElementById("btnArmConn").disabled = !srv || on;
+  document.getElementById("btnArmDisc").disabled = !on || r.busy;
+  document.getElementById("btnHalt").disabled = !on;
+  box.querySelectorAll(".armrow:nth-child(3) .gbtn, .posrow .gbtn, .jb").forEach(b => b.disabled = !on || !!r.busy);
+  const q = r.joints || [];
+  for (let i = 0; i < 6; i++) document.getElementById("jv" + i).textContent = q.length ? (q[i] * 180 / Math.PI).toFixed(1) + "°" : "–";
+  const rebot = String(r.robot || "").indexOf("reBot") >= 0;
+  box.querySelectorAll(".gj").forEach(b => b.style.visibility = rebot ? "" : "hidden");
+  document.getElementById("btnCalib").style.display = rebot ? "" : "none";       // 보정 화면은 reBot 엣지PC 전용
+  document.getElementById("photoPoseRow").style.display = rebot ? "none" : "";  // 사진 자세는 트로센 관절값
+  document.getElementById("linearRow").style.display = rebot ? "none" : "";     // 직선 이동은 트로센 드라이버 기능
+  document.getElementById("heRow").style.display = rebot ? "none" : "";         // 보정 촬영 기구학(wxai_kin)은 트로센 WXAI
+  document.getElementById("msRow").style.display = rebot ? "none" : "";
+  renderSavedPoses(r);
+  const gr = r.grip || {};
+  document.getElementById("jv6").textContent = q.length > 6 ? (rebot ? (q[6] * 180 / Math.PI).toFixed(1) + "°"
+    : ((gr.width_m != null ? gr.width_m : q[6]) * 1000).toFixed(1) + "mm") : "–";
+  const gp = document.getElementById("gripProfile");
+  gp.style.display = rebot ? "none" : "";
+  gp.disabled = !on || !!r.busy;
+  const profs = gr.profiles || [["bolt", "볼트용"], ["anchor", "앵커용"]], zs = gr.zeros || {};
+  const opts = profs.map(([k, l]) => k + ":" + l + (zs[k] != null ? " (닫힘 " + (zs[k] * 1000).toFixed(1) + "mm)" : " (미보정)")).join("|");
+  if (gp.dataset.opts !== opts) {
+    gp.innerHTML = profs.map(([k, l]) => '<option value="' + k + '"' + (zs[k] == null ? " disabled" : "") + ">"
+      + (k === "anchor" ? "🔩 " : "🔧 ") + l + (zs[k] != null ? " (닫힘 " + (zs[k] * 1000).toFixed(1) + "mm)" : " (미보정)") + "</option>").join("");
+    gp.dataset.opts = opts;
+  }
+  if (document.activeElement !== gp) gp.value = gr.profile || "bolt";
+  gp.dataset.cur = gr.profile || "bolt";
+  gp.style.borderColor = gr.profile === "anchor" ? "var(--amber)" : "";
+  const gs = document.getElementById("gripState");
+  gs.textContent = on && !rebot ? (gr.state ? (gr.state === "잡힘" ? "✊ 잡힘 " : "✋ 빈손 ") + (gr.width_m * 1000).toFixed(1) + "mm" : "")
+    : "";
+  gs.style.color = gr.state === "잡힘" ? "var(--green, #3c3)" : (gr.state === "빈손" ? "var(--red, #e55)" : "");
+  gs.title = gr.zero_m != null ? "닫힘 " + (gr.zero_m * 1000).toFixed(1) + "mm (컨트롤러 값) 기준 손가락 폭" : "";
+  const jr = r.jrec, row = document.getElementById("jrecRow");
+  row.style.display = jr ? "" : "none";
+  if (jr) {
+    jrecOn = !!jr.on;
+    const b = document.getElementById("btnJrec");
+    b.textContent = jrecOn ? "■ 관절 녹화 정지" : "⏺ 관절 녹화 시작";
+    b.disabled = !on && !jrecOn;
+    document.getElementById("jrecHz").disabled = jrecOn;
+    document.getElementById("jrecInfo").textContent = jr.path
+      ? (jrecOn ? "녹화 중 " : "마지막: ") + jr.secs + "초 · " + jr.rows + "줄" + (jr.dropped ? " · 빠짐 " + jr.dropped : "") + " → " + jr.path
+      : "J1~J7 위치·속도·토크·명령값 → 녹화 폴더/joints/<시각>/joints.csv";
+    document.getElementById("jrecInfo").title = jr.path || "";
+  }
+  if (!armBusy) {
+    if (!srv) armSetMsg("팔 서버가 꺼져 있어요 (WSL 의 arm_server.py). 녹화는 그대로 돼요.", false);
+    else armSetMsg((r.msg || "") + (recording && on ? " · 관절 기록 " + rows + "줄" : ""), false);
+  }
+}
+poll();
+setInterval(poll, 1000);
+</script>
+<button id="estop" onclick="estop()" title="스캔 취소 + 팔 그 자리 고정 (키보드 Space / Esc). 소프트웨어 정지라 실제 비상정지 버튼을 대신하지 않아요">비상<br>정지<small>Space / Esc</small></button>
+</body></html>
